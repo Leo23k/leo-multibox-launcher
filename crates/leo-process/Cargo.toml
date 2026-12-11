@@ -1,0 +1,11 @@
+[package]
+name = "leo-process"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+sysinfo = { version = "0.35", default-features = false, features = ["system"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

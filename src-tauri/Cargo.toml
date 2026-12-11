@@ -1,0 +1,26 @@
+[package]
+name = "leo-multibox"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "leo_multibox_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+leo-core.workspace = true
+leo-sandbox.workspace = true
+leo-storage.workspace = true
+leo-process.workspace = true
+leo-window.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"

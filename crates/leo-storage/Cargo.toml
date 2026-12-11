@@ -1,0 +1,12 @@
+[package]
+name = "leo-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+leo-core.workspace = true
+sqlx.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
