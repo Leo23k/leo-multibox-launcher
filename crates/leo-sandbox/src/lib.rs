@@ -1,13 +1,14 @@
 //! Điều khiển Sandboxie-Plus qua Start.exe / SbieIni.exe.
 //! Engine được trừu tượng hoá bằng trait `SandboxEngine` để sau này có thể thay thế.
 
-use leo_core::{BoxPreset, Error, Result};
+use leo_core::{t, BoxPreset, Error, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+pub mod boxfs;
 pub mod installer;
 
 /// Tiền tố tên box do launcher quản lý — không đụng box của người dùng.
@@ -33,6 +34,8 @@ pub trait SandboxEngine: Send + Sync {
     fn set_install_dir_override(&self, dir: Option<PathBuf>);
     /// Kiểm tra nhanh (không spawn tiến trình).
     fn installed(&self) -> bool;
+    /// Thư mục chứa dữ liệu của box trên ổ đĩa.
+    fn box_root(&self, name: &str) -> Result<PathBuf>;
     fn status(&self) -> SandboxStatus;
     fn create_box(&self, name: &str, preset: BoxPreset) -> Result<()>;
     fn delete_box(&self, name: &str) -> Result<()>;
@@ -54,7 +57,7 @@ pub fn validate_box_name(name: &str) -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(Error::Invalid(format!("tên sandbox không hợp lệ: {name}")))
+        Err(Error::Invalid(format!("{} {name}", t("invalid sandbox name:", "tên sandbox không hợp lệ:"))))
     }
 }
 
@@ -81,6 +84,9 @@ const QUIET_SETTINGS: &[(&str, &str)] = &[
     ("NotifyDirectDiskAccess", "n"),     // SBIE1313
     ("NotifyProcessAccessDenied", "n"),  // SBIE2111
     ("BorderColor", "#00FFFF,off,6"),
+    // Giống box tạo bằng Sandboxie-Plus: xử lý xoá file/registry kiểu mới.
+    ("UseFileDeleteV2", "y"),
+    ("UseRegDeleteV2", "y"),
 ];
 
 const ALL_KEYS: &[&str] = &[
@@ -95,6 +101,8 @@ const ALL_KEYS: &[&str] = &[
     "NotifyDirectDiskAccess",
     "NotifyProcessAccessDenied",
     "BorderColor",
+    "UseFileDeleteV2",
+    "UseRegDeleteV2",
 ];
 
 /// Kết quả `/listpids`: dòng đầu là số lượng, mỗi dòng sau là một PID.
@@ -158,7 +166,9 @@ impl SandboxiePlusEngine {
     fn tool(&self, exe: &str) -> Result<PathBuf> {
         let dir = self
             .dir()
-            .ok_or_else(|| Error::Sandbox("chưa cài Sandboxie-Plus".into()))?;
+            .ok_or_else(|| {
+                Error::Sandbox(t("Sandboxie-Plus is not installed", "chưa cài Sandboxie-Plus").into())
+            })?;
         Ok(dir.join(exe))
     }
 
@@ -171,7 +181,11 @@ impl SandboxiePlusEngine {
             .map_err(|e| Error::Sandbox(format!("{exe}: {e}")))?;
         if !out.status.success() {
             let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(Error::Sandbox(format!("{exe} lỗi ({}): {msg}", out.status)));
+            return Err(Error::Sandbox(format!(
+                "{exe} {} ({}): {msg}",
+                t("failed", "lỗi"),
+                out.status
+            )));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -206,6 +220,18 @@ impl SandboxEngine for SandboxiePlusEngine {
 
     fn installed(&self) -> bool {
         self.dir().is_some()
+    }
+
+    fn box_root(&self, name: &str) -> Result<PathBuf> {
+        validate_box_name(name)?;
+        let query = |section: &str| -> Option<String> {
+            let out = self.run_tool("SbieIni.exe", &["query", section, "FileRootPath"]).ok()?;
+            out.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
+        };
+        let template = query(name)
+            .or_else(|| query("GlobalSettings"))
+            .unwrap_or_else(|| boxfs::DEFAULT_ROOT.to_string());
+        Ok(boxfs::expand_root(&template, name))
     }
 
     fn status(&self) -> SandboxStatus {
@@ -297,7 +323,10 @@ pub fn output_with_timeout(mut cmd: Command, timeout: Duration) -> std::io::Resu
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "quá thời gian chờ"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                t("timed out", "quá thời gian chờ"),
+            ));
         }
         std::thread::sleep(Duration::from_millis(25));
     };
@@ -478,9 +507,25 @@ mod tests {
         e.run_in_box(name, notepad, &[], None).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         assert!(!e.list_pids(name).unwrap().is_empty(), "không thấy PID trong box");
+        let root = e.box_root(name).unwrap();
+        assert!(root.join("RegHive").is_file() || root.is_dir(), "box_root sai: {}", root.display());
         e.terminate_box(name).unwrap();
         std::thread::sleep(Duration::from_secs(1));
         assert!(e.list_pids(name).unwrap().is_empty());
+        // Nhân bản: chép dữ liệu box (kể cả RegHive) sang box mới rồi chạy được trong đó.
+        let clone = "LeoMB_testclone";
+        let _ = e.delete_box(clone);
+        e.create_box(clone, BoxPreset::App).unwrap();
+        let to = e.box_root(clone).unwrap();
+        let _ = std::fs::remove_dir_all(&to);
+        let bytes = boxfs::clone_dir(&root, &to).unwrap();
+        assert!(bytes > 0 && to.join("RegHive").is_file());
+        e.run_in_box(clone, notepad, &[], None).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!e.list_pids(clone).unwrap().is_empty(), "không chạy được trong box bản sao");
+        e.terminate_box(clone).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        e.delete_box(clone).unwrap();
         e.delete_box(name).unwrap();
     }
 }

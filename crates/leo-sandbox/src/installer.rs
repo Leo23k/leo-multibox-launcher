@@ -4,7 +4,7 @@
 //! Trước khi chạy, hash của installer được đối chiếu với manifest.
 
 use crate::output_with_timeout;
-use leo_core::{Error, Result};
+use leo_core::{t, Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -37,7 +37,9 @@ pub fn load_bundle(dir: &Path) -> Result<Option<(BundleManifest, PathBuf)>> {
         && !m.file.contains(['/', '\\', ':'])
         && m.file.to_ascii_lowercase().ends_with(".exe");
     if !safe_name {
-        return Err(Error::Invalid("manifest.json: tên file không hợp lệ".into()));
+        return Err(Error::Invalid(
+            t("manifest.json: invalid file name", "manifest.json: tên file không hợp lệ").into(),
+        ));
     }
     let path = dir.join(&m.file);
     Ok(path.is_file().then_some((m, path)))
@@ -62,7 +64,11 @@ pub fn install(m: &BundleManifest, path: &Path) -> Result<()> {
     let actual = sha256_file(path)?;
     if !actual.eq_ignore_ascii_case(m.sha256.trim()) {
         return Err(Error::Sandbox(
-            "installer Sandboxie-Plus không khớp SHA-256, đã huỷ cài đặt".into(),
+            t(
+                "Sandboxie-Plus installer SHA-256 mismatch, installation cancelled",
+                "installer Sandboxie-Plus không khớp SHA-256, đã huỷ cài đặt",
+            )
+            .into(),
         ));
     }
     tracing::info!(version = %m.version, "installing Sandboxie-Plus");
@@ -76,12 +82,17 @@ pub fn install(m: &BundleManifest, path: &Path) -> Result<()> {
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).env("LEO_PATH", path);
     let out = output_with_timeout(cmd, INSTALL_TIMEOUT)
-        .map_err(|e| Error::Sandbox(format!("cài Sandboxie-Plus: {e}")))?;
+        .map_err(|e| {
+            Error::Sandbox(format!("{}: {e}", t("installing Sandboxie-Plus", "cài Sandboxie-Plus")))
+        })?;
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(1223) => Err(Error::Sandbox("bạn đã huỷ yêu cầu quyền admin".into())),
+        Some(1223) => Err(Error::Sandbox(
+            t("you cancelled the administrator prompt", "bạn đã huỷ yêu cầu quyền admin").into(),
+        )),
         code => Err(Error::Sandbox(format!(
-            "installer Sandboxie-Plus kết thúc với mã {code:?}"
+            "{} {code:?}",
+            t("Sandboxie-Plus installer exited with code", "installer Sandboxie-Plus kết thúc với mã")
         ))),
     }
 }

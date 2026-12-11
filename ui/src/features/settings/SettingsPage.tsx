@@ -8,6 +8,7 @@ import { InstallSandboxieButton } from "../../components/InstallSandboxieButton"
 import { Button } from "../../components/Button";
 import { inputCls } from "../../components/Modal";
 import type { Settings } from "../../lib/types";
+import { useLang, useT, isLang } from "../../i18n";
 
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -25,10 +26,12 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: 
 }
 
 function SettingsForm() {
+  const t = useT();
+  const setLang = useLang((s) => s.setLang);
   const { data } = useSettings();
   const [form, setForm] = useState<Settings | null>(null);
   useEffect(() => { if (data) setForm(data); }, [data]);
-  const save = useAction(ipc.updateSettings, "Đã lưu cài đặt");
+  const save = useAction(ipc.updateSettings, t("settings.saved"));
   const openLogs = useAction(ipc.openLogDir);
   if (!form) return null;
 
@@ -42,10 +45,28 @@ function SettingsForm() {
   };
 
   return (
+    <>
     <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="mb-3 font-semibold">Chung</h2>
+      <h2 className="mb-3 font-semibold">{t("settings.general")}</h2>
       <div className="mb-4">
-        <span className="mb-1.5 block text-xs font-medium text-muted">Độ trễ giữa các lần chạy (ms)</span>
+        <span className="mb-1.5 block text-xs font-medium text-muted">{t("settings.language")}</span>
+        <select
+          className={`${inputCls} w-48`}
+          value={form.language}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!isLang(v)) return;
+            setLang(v);
+            setForm({ ...form, language: v });
+            save.mutate({ ...(data ?? form), language: v });
+          }}
+        >
+          <option value="en">English</option>
+          <option value="vi">Tiếng Việt</option>
+        </select>
+      </div>
+      <div className="mb-4">
+        <span className="mb-1.5 block text-xs font-medium text-muted">{t("settings.launchDelay")}</span>
         <input
           type="number" min={0} max={10000} step={100} className={`${inputCls} w-40`}
           value={form.launchDelayMs}
@@ -53,28 +74,65 @@ function SettingsForm() {
         />
       </div>
       <div className="mb-4 flex items-center justify-between">
-        <span>Thu nhỏ xuống khay hệ thống</span>
-        <Switch label="Thu nhỏ xuống khay" checked={form.minimizeToTray} onChange={(v) => setForm({ ...form, minimizeToTray: v })} />
+        <span>{t("settings.minimizeToTray")}</span>
+        <Switch label={t("settings.minimizeToTray")} checked={form.minimizeToTray} onChange={(v) => setForm({ ...form, minimizeToTray: v })} />
       </div>
       <div className="mb-4 flex items-center justify-between">
-        <span>Khởi động cùng Windows</span>
-        <Switch label="Khởi động cùng Windows" checked={form.autostart} onChange={(v) => setForm({ ...form, autostart: v })} />
+        <span>{t("settings.autostart")}</span>
+        <Switch label={t("settings.autostart")} checked={form.autostart} onChange={(v) => setForm({ ...form, autostart: v })} />
       </div>
-      <div className="mb-5">
-        <span className="mb-1.5 block text-xs font-medium text-muted">Thư mục Sandboxie (để trống = tự động)</span>
+      <div>
+        <span className="mb-1.5 block text-xs font-medium text-muted">{t("settings.sandboxieDir")}</span>
         <div className="flex gap-2">
           <input
-            className={inputCls} value={form.sandboxieDir ?? ""} placeholder="Tự động"
+            className={inputCls} value={form.sandboxieDir ?? ""} placeholder={t("settings.auto")}
             onChange={(e) => setForm({ ...form, sandboxieDir: e.target.value.trim() || null })}
           />
-          <Button type="button" icon={<FolderOpen size={14} />} onClick={pick}>Chọn…</Button>
+          <Button type="button" icon={<FolderOpen size={14} />} onClick={pick}>{t("common.browse")}</Button>
         </div>
       </div>
-      <div className="flex items-center gap-2">
-        <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate(form)}>Lưu</Button>
-        <Button onClick={() => openLogs.mutate(undefined)}>Mở thư mục log</Button>
-      </div>
     </section>
+      <section className="rounded-xl border border-line bg-surface p-5">
+        <h2 className="mb-1 font-semibold">{t("settings.ecoTitle")}</h2>
+        <p className="mb-4 text-xs text-muted">
+          {t("settings.ecoDesc")}
+        </p>
+        <div className="mb-4 flex items-center justify-between">
+          <span>{t("settings.ecoEnable")}</span>
+          <Switch label={t("settings.ecoEnable")} checked={form.ecoEnabled} onChange={(v) => setForm({ ...form, ecoEnabled: v })} />
+        </div>
+        <div className="mb-4">
+          <span className="mb-1.5 block text-xs font-medium text-muted">{t("settings.ecoIdle")}</span>
+          <input
+            type="number" min={3} max={600} className={`${inputCls} w-40`}
+            value={form.ecoIdleSecs}
+            onChange={(e) => setForm({ ...form, ecoIdleSecs: Math.min(600, Math.max(3, Number(e.target.value) || 3)) })}
+          />
+        </div>
+        <div className="mb-4 flex items-center justify-between">
+          <span>{t("settings.ecoTrimLow")}</span>
+          <Switch label={t("settings.ecoTrimLow")} checked={form.ecoTrimOnlyWhenLowRam} onChange={(v) => setForm({ ...form, ecoTrimOnlyWhenLowRam: v })} />
+        </div>
+        {form.ecoTrimOnlyWhenLowRam && (
+          <div className="mb-4">
+            <span className="mb-1.5 block text-xs font-medium text-muted">{t("settings.ecoLowPct")}</span>
+            <input
+              type="number" min={5} max={90} className={`${inputCls} w-40`}
+              value={form.ecoLowRamPercent}
+              onChange={(e) => setForm({ ...form, ecoLowRamPercent: Math.min(90, Math.max(5, Number(e.target.value) || 5)) })}
+            />
+          </div>
+        )}
+        <div className="flex items-center justify-between">
+          <span>{t("settings.ecoMinimize")}</span>
+          <Switch label={t("settings.ecoMinimize")} checked={form.ecoMinimize} onChange={(v) => setForm({ ...form, ecoMinimize: v })} />
+        </div>
+      </section>
+      <div className="flex items-center gap-2">
+        <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate(form)}>{t("settings.save")}</Button>
+        <Button onClick={() => openLogs.mutate(undefined)}>{t("settings.openLogs")}</Button>
+      </div>
+    </>
   );
 }
 
@@ -96,36 +154,37 @@ function Flag({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 }
 
 export function SettingsPage() {
+  const t = useT();
   const { data, isLoading, error } = useSandbox();
   const { data: bundled } = useBundledSandboxie();
   return (
     <div className="h-full overflow-y-auto p-8">
-      <h1 className="mb-6 text-2xl font-bold">Cài đặt</h1>
+      <h1 className="mb-6 text-2xl font-bold">{t("settings.title")}</h1>
       <div className="max-w-xl space-y-5">
         <SettingsForm />
         <section className="rounded-xl border border-line bg-surface p-5">
-          <h2 className="mb-2 font-semibold">Sandboxie-Plus</h2>
-          {isLoading && <p className="text-muted">Đang kiểm tra…</p>}
+          <h2 className="mb-2 font-semibold">{t("sandboxie.title")}</h2>
+          {isLoading && <p className="text-muted">{t("sandboxie.checking")}</p>}
           {error && <p className="text-danger">{String(error)}</p>}
           {data && (
             <>
-              <Row label="Đã cài đặt"><Flag ok={data.installed} yes="Có" no="Chưa" /></Row>
-              <Row label="Thư mục cài đặt"><span className="font-mono text-xs">{data.installDir ?? "—"}</span></Row>
-              <Row label="Phiên bản">{data.version ?? "—"}</Row>
-              <Row label="Dịch vụ"><Flag ok={data.serviceRunning} yes="Đang chạy" no="Không chạy" /></Row>
-              <Row label="Driver"><Flag ok={data.driverRunning} yes="Đang chạy" no="Không chạy" /></Row>
+              <Row label={t("sandboxie.isInstalled")}><Flag ok={data.installed} yes={t("sandboxie.yes")} no={t("sandboxie.no")} /></Row>
+              <Row label={t("sandboxie.installDir")}><span className="font-mono text-xs">{data.installDir ?? "—"}</span></Row>
+              <Row label={t("sandboxie.version")}>{data.version ?? "—"}</Row>
+              <Row label={t("sandboxie.service")}><Flag ok={data.serviceRunning} yes={t("sandboxie.on")} no={t("sandboxie.off")} /></Row>
+              <Row label={t("sandboxie.driver")}><Flag ok={data.driverRunning} yes={t("sandboxie.on")} no={t("sandboxie.off")} /></Row>
               {!data.installed && bundled && <InstallSandboxieButton version={bundled} />}
               {!data.installed && !bundled && (
                 <p className="mt-3 text-xs text-warn">
-                  Hãy cài Sandboxie-Plus từ sandboxie-plus.com rồi mở lại ứng dụng.
+                  {t("sandboxie.manualInstall")}
                 </p>
               )}
             </>
           )}
         </section>
         <section className="rounded-xl border border-line bg-surface p-5">
-          <h2 className="mb-2 font-semibold">Ứng dụng</h2>
-          <Row label="Phiên bản">0.1.0</Row>
+          <h2 className="mb-2 font-semibold">{t("settings.about")}</h2>
+          <Row label={t("settings.version")}>0.1.0</Row>
         </section>
       </div>
     </div>

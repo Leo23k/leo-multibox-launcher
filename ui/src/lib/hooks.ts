@@ -1,14 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ipc, errMsg } from "./ipc";
 import { toast } from "./toast";
+import { useLang, isLang } from "../i18n";
+import { useEffect } from "react";
 
 export const useSandbox = () => useQuery({ queryKey: ["sandbox"], queryFn: ipc.sandboxStatus });
 export const useBundledSandboxie = () =>
   useQuery({ queryKey: ["bundledSandboxie"], queryFn: ipc.bundledSandboxie });
 export const useApps = () => useQuery({ queryKey: ["apps"], queryFn: ipc.listApps });
+export const useScanApps = (enabled = true) =>
+  useQuery({ queryKey: ["scanApps"], queryFn: ipc.scanApps, staleTime: Infinity, gcTime: Infinity, enabled, refetchOnWindowFocus: false });
 export const useProfiles = () => useQuery({ queryKey: ["profiles"], queryFn: ipc.listProfiles });
 export const useInstances = () => useQuery({ queryKey: ["instances"], queryFn: ipc.listInstances });
 export const useSettings = () => useQuery({ queryKey: ["settings"], queryFn: ipc.getSettings });
+/** Keeps the UI language store in sync with the backend setting once loaded. */
+export function useLangSync() {
+  const { data } = useSettings();
+  const setLang = useLang((s) => s.setLang);
+  useEffect(() => {
+    if (data && isLang(data.language)) setLang(data.language);
+  }, [data, setLang]);
+}
 /** Initial fallback only; live state comes from the metrics store. */
 export const useStatuses = () => useQuery({ queryKey: ["statuses"], queryFn: ipc.instanceStatuses });
 

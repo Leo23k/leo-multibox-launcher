@@ -5,6 +5,8 @@ import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { useNav } from "./lib/nav";
+import { tr } from "./i18n";
+import { useLangSync } from "./lib/hooks";
 import { startMetrics } from "./lib/metrics";
 import { toast } from "./lib/toast";
 import type { Instance } from "./lib/types";
@@ -17,6 +19,7 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 export function App() {
   const page = useNav((s) => s.page);
   const qc = useQueryClient();
+  useLangSync();
 
   useEffect(() => startMetrics(), []);
   useEffect(() => {
@@ -24,9 +27,9 @@ export function App() {
     let dead = false;
     listen<{ instanceId: number; restarted: boolean }>("instance-exited", (e) => {
       const inst = qc.getQueryData<Instance[]>(["instances"])?.find((i) => i.id === e.payload.instanceId);
-      const name = inst?.displayName ?? `Instance #${e.payload.instanceId}`;
-      if (e.payload.restarted) toast.info(`${name} đã thoát, đang chạy lại`);
-      else toast.info(`${name} đã thoát`);
+      const name = inst?.displayName ?? tr("app.instanceFallback", { id: e.payload.instanceId });
+      if (e.payload.restarted) toast.info(tr("app.exitedRestarting", { name }));
+      else toast.info(tr("app.exited", { name }));
       qc.invalidateQueries({ queryKey: ["statuses"] });
     }).then((u) => { if (dead) u(); else un = u; });
     return () => { dead = true; un?.(); };

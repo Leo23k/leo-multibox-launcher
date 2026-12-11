@@ -1,20 +1,65 @@
 //! Domain models and shared types. No OS-specific code lives here.
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, thiserror::Error)]
+// ---------- ngôn ngữ thông báo (mặc định tiếng Anh) ----------
+
+static VIETNAMESE: AtomicBool = AtomicBool::new(false);
+
+/// Đặt ngôn ngữ cho thông báo phía backend: "vi" hoặc bất kỳ giá trị khác = tiếng Anh.
+pub fn set_language(lang: &str) {
+    VIETNAMESE.store(lang == "vi", Ordering::Relaxed);
+}
+
+pub fn is_vietnamese() -> bool {
+    VIETNAMESE.load(Ordering::Relaxed)
+}
+
+/// Chọn chuỗi theo ngôn ngữ hiện tại.
+pub fn t<'a>(en: &'a str, vi: &'a str) -> &'a str {
+    if is_vietnamese() {
+        vi
+    } else {
+        en
+    }
+}
+
+#[derive(Debug)]
 pub enum Error {
-    #[error("Không tìm thấy: {0}")]
     NotFound(String),
-    #[error("Dữ liệu không hợp lệ: {0}")]
     Invalid(String),
-    #[error("Sandbox: {0}")]
     Sandbox(String),
-    #[error("Cơ sở dữ liệu: {0}")]
     Storage(String),
-    #[error("IO: {0}")]
-    Io(#[from] std::io::Error),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NotFound(m) => write!(f, "{}: {m}", t("Not found", "Không tìm thấy")),
+            Error::Invalid(m) => write!(f, "{}: {m}", t("Invalid input", "Dữ liệu không hợp lệ")),
+            Error::Sandbox(m) => write!(f, "Sandbox: {m}"),
+            Error::Storage(m) => write!(f, "{}: {m}", t("Database", "Cơ sở dữ liệu")),
+            Error::Io(e) => write!(f, "IO: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
 }
 
 impl Serialize for Error {
@@ -105,6 +150,10 @@ pub struct Instance {
     pub preset: BoxPreset,
     pub auto_restart: bool,
     pub created_at: i64,
+    /// Các instance cùng giá trị dùng chung mã thiết bị (tạo bằng nhân bản).
+    pub device_group: Option<i64>,
+    /// Instance có tham gia chế độ tiết kiệm khi chạy nền không.
+    pub eco_enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -132,18 +181,53 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     pub autostart: bool,
     pub sandboxie_dir: Option<String>,
+    /// Ngôn ngữ giao diện: "en" (mặc định) hoặc "vi".
+    pub language: String,
+    /// Chế độ tiết kiệm cho instance chạy nền (mặc định tắt).
+    pub eco_enabled: bool,
+    pub eco_idle_secs: u64,
+    pub eco_trim_only_when_low_ram: bool,
+    pub eco_low_ram_percent: u8,
+    pub eco_minimize: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { launch_delay_ms: 400, minimize_to_tray: true, autostart: false, sandboxie_dir: None }
+        Self {
+            launch_delay_ms: 400,
+            minimize_to_tray: true,
+            autostart: false,
+            sandboxie_dir: None,
+            language: "en".into(),
+            eco_enabled: false,
+            eco_idle_secs: 10,
+            eco_trim_only_when_low_ram: true,
+            eco_low_ram_percent: 20,
+            eco_minimize: false,
+        }
     }
 }
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
         if self.launch_delay_ms > 10_000 {
-            return Err(Error::Invalid("độ trễ khởi chạy tối đa 10000 ms".into()));
+            return Err(Error::Invalid(
+                t("launch delay must be at most 10000 ms", "độ trễ khởi chạy tối đa 10000 ms").into(),
+            ));
+        }
+        if !(3..=600).contains(&self.eco_idle_secs) {
+            return Err(Error::Invalid(
+                t("eco idle time must be 3–600 seconds", "thời gian chờ tiết kiệm phải từ 3 đến 600 giây")
+                    .into(),
+            ));
+        }
+        if !(5..=90).contains(&self.eco_low_ram_percent) {
+            return Err(Error::Invalid(
+                t("free RAM threshold must be 5–90%", "ngưỡng RAM trống phải từ 5% đến 90%").into(),
+            ));
+        }
+        if self.language != "en" && self.language != "vi" {
+            return Err(Error::Invalid("language: en | vi".into()));
         }
         Ok(())
     }
@@ -157,6 +241,14 @@ pub struct WindowRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskUsage {
+    pub instance_id: i64,
+    pub bytes: u64,
+    pub junk_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,10 +274,10 @@ pub fn validate_exe_path(path: &str) -> Result<()> {
         .map(|e| e.eq_ignore_ascii_case("exe"))
         .unwrap_or(false);
     if !is_exe {
-        return Err(Error::Invalid("chỉ hỗ trợ file .exe".into()));
+        return Err(Error::Invalid(t("only .exe files are supported", "chỉ hỗ trợ file .exe").into()));
     }
     if !p.is_file() {
-        return Err(Error::Invalid(format!("không tìm thấy file {path}")));
+        return Err(Error::Invalid(format!("{} {path}", t("file not found:", "không tìm thấy file"))));
     }
     Ok(())
 }
@@ -238,6 +330,18 @@ mod tests {
         for p in [BoxPreset::Game, BoxPreset::GameNoNet, BoxPreset::App] {
             assert_eq!(BoxPreset::parse(p.as_str()), p);
         }
+    }
+
+    #[test]
+    fn language_switch() {
+        assert_eq!(t("Stop", "Dừng"), "Stop");
+        assert!(Error::NotFound("x".into()).to_string().starts_with("Not found"));
+        set_language("vi");
+        assert_eq!(t("Stop", "Dừng"), "Dừng");
+        assert!(Error::NotFound("x".into()).to_string().starts_with("Không tìm thấy"));
+        set_language("en");
+        assert!(Settings::default().validate().is_ok());
+        assert!(Settings { language: "fr".into(), ..Settings::default() }.validate().is_err());
     }
 
     #[test]

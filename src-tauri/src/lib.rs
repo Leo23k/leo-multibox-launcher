@@ -1,6 +1,7 @@
 mod commands;
 mod icon;
 mod monitor;
+mod scan;
 mod tray;
 
 use leo_core::Settings;
@@ -61,6 +62,7 @@ pub fn run() {
             let guard = init_logging(&log_dir);
             let db = tauri::async_runtime::block_on(Db::open(&data_dir.join("leo.db")))?;
             let settings = tauri::async_runtime::block_on(db.get_settings())?;
+            leo_core::set_language(&settings.language);
             let engine: Arc<dyn SandboxEngine> = Arc::new(SandboxiePlusEngine::new(
                 settings.sandboxie_dir.as_ref().map(PathBuf::from),
             ));
@@ -113,6 +115,12 @@ pub fn run() {
             commands::list_instances,
             commands::create_instance,
             commands::update_instance,
+            commands::clone_instance,
+            commands::set_instance_eco,
+            commands::instance_disk_usage,
+            commands::clean_instance,
+            commands::scan_apps,
+            commands::resolve_app_path,
             commands::remove_instance,
             commands::launch_instance,
             commands::stop_instance,

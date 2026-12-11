@@ -2,10 +2,12 @@ import { Download, LoaderCircle } from "lucide-react";
 import { ipc } from "../lib/ipc";
 import { useAction } from "../lib/hooks";
 import { Button } from "./Button";
+import { useT } from "../i18n";
 
-/** Cài Sandboxie-Plus từ bản đóng gói kèm launcher. Queries được làm mới bởi useAction. */
+/** Installs the Sandboxie-Plus bundled with the launcher. Queries are refreshed by useAction. */
 export function InstallSandboxieButton({ version }: { version: string }) {
-  const install = useAction(ipc.installSandboxie, "Đã cài Sandboxie-Plus");
+  const t = useT();
+  const install = useAction(ipc.installSandboxie, t("sandboxie.installed"));
   const pending = install.isPending;
 
   return (
@@ -16,9 +18,9 @@ export function InstallSandboxieButton({ version }: { version: string }) {
         onClick={() => install.mutate(undefined)}
         icon={pending ? <LoaderCircle size={15} className="animate-spin" /> : <Download size={15} />}
       >
-        {pending ? "Đang cài… hãy chấp nhận hộp thoại quyền admin của Windows" : `Cài Sandboxie-Plus ${version}`}
+        {pending ? t("sandboxie.installing") : t("sandboxie.install", { version })}
       </Button>
-      <p className="text-xs text-muted">Windows sẽ hỏi quyền admin một lần vì Sandboxie-Plus dùng driver.</p>
+      <p className="text-xs text-muted">{t("sandboxie.adminNote")}</p>
     </div>
   );
 }

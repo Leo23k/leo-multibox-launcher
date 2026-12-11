@@ -15,6 +15,14 @@ export interface NewApp {
   workDir?: string;
   category?: string;
 }
+export interface FoundApp {
+  name: string;
+  exe: string;
+  args: string | null;
+  workDir: string | null;
+  source: string;
+  icon: string | null;
+}
 export interface Profile {
   id: number;
   name: string;
@@ -37,6 +45,8 @@ export interface Instance {
   preset: BoxPreset;
   autoRestart: boolean;
   createdAt: number;
+  deviceGroup: number | null;
+  ecoEnabled: boolean;
 }
 export interface NewInstance {
   appId: number;
@@ -62,12 +72,14 @@ export interface InstanceMetrics {
   pids: number[];
   cpu: number;
   memMb: number;
+  eco: boolean;
 }
 export interface MetricsSnapshot {
   instances: InstanceMetrics[];
   systemCpu: number;
   systemMemUsedMb: number;
   systemMemTotalMb: number;
+  systemMemAvailableMb: number;
   launcherMemMb: number;
 }
 export interface WindowInfo {
@@ -82,14 +94,26 @@ export interface WindowInfo {
   minimized: boolean;
 }
 export type ArrangeMode = "grid" | "columns" | "cascade";
+export type Lang = "en" | "vi";
 export interface Settings {
+  language: Lang;
   launchDelayMs: number;
   minimizeToTray: boolean;
   autostart: boolean;
   sandboxieDir: string | null;
+  ecoEnabled: boolean;
+  ecoIdleSecs: number;
+  ecoTrimOnlyWhenLowRam: boolean;
+  ecoLowRamPercent: number;
+  ecoMinimize: boolean;
 }
 export interface InstanceUpdate {
   displayName: string;
   profileId: number | null;
   autoRestart: boolean;
+}
+export interface DiskUsage {
+  instanceId: number;
+  bytes: number;
+  junkBytes: number;
 }

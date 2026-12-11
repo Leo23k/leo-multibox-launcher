@@ -1,0 +1,2 @@
+ALTER TABLE instances ADD COLUMN device_group INTEGER;
+ALTER TABLE instances ADD COLUMN eco_enabled INTEGER NOT NULL DEFAULT 1;

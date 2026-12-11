@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   App, NewApp, Profile, NewProfile, Instance, NewInstance, InstanceStatus, SandboxStatus,
-  InstanceUpdate, WindowInfo, ArrangeMode, Settings,
+  InstanceUpdate, FoundApp, WindowInfo, ArrangeMode, Settings, DiskUsage,
 } from "./types";
 
 export const ipc = {
@@ -10,6 +10,8 @@ export const ipc = {
   installSandboxie: () => invoke<SandboxStatus>("install_sandboxie"),
   listApps: () => invoke<App[]>("list_apps"),
   addApp: (input: NewApp) => invoke<App>("add_app", { input }),
+  scanApps: () => invoke<FoundApp[]>("scan_apps"),
+  resolveAppPath: (path: string) => invoke<FoundApp>("resolve_app_path", { path }),
   removeApp: (id: number) => invoke<void>("remove_app", { id }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   addProfile: (input: NewProfile) => invoke<Profile>("add_profile", { input }),
@@ -23,6 +25,10 @@ export const ipc = {
   stopAll: () => invoke<void>("stop_all"),
   updateApp: (v: { id: number; input: NewApp }) => invoke<App>("update_app", v),
   updateInstance: (v: { id: number; input: InstanceUpdate }) => invoke<Instance>("update_instance", v),
+  cloneInstance: (v: { id: number; displayName: string | null }) => invoke<Instance>("clone_instance", v),
+  setInstanceEco: (v: { id: number; enabled: boolean }) => invoke<Instance>("set_instance_eco", v),
+  instanceDiskUsage: () => invoke<DiskUsage[]>("instance_disk_usage"),
+  cleanInstance: (v: { id: number }) => invoke<number>("clean_instance", v),
   listWindows: () => invoke<WindowInfo[]>("list_windows"),
   arrangeWindows: (v: { mode: ArrangeMode; instanceIds: number[] | null }) => invoke<number>("arrange_windows", v),
   focusInstance: (id: number) => invoke<void>("focus_instance", { id }),

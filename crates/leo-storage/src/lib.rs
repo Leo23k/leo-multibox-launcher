@@ -73,7 +73,7 @@ impl Db {
     pub async fn add_app(&self, a: NewApp) -> Result<App> {
         let name = a.name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("tên không được để trống".into()));
+            return Err(Error::Invalid(t("name must not be empty", "tên không được để trống").into()));
         }
         let id = sqlx::query(
             "INSERT INTO apps (name, exe_path, args, work_dir, category, created_at)
@@ -114,14 +114,16 @@ impl Db {
     pub async fn add_profile(&self, p: NewProfile) -> Result<Profile> {
         let name = p.name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("tên hồ sơ không được để trống".into()));
+            return Err(Error::Invalid(
+                t("profile name must not be empty", "tên hồ sơ không được để trống").into(),
+            ));
         }
         let color = p.color.unwrap_or_else(|| "#7C5CFF".into());
         let valid_color = color.len() == 7
             && color.starts_with('#')
             && color[1..].chars().all(|c| c.is_ascii_hexdigit());
         if !valid_color {
-            return Err(Error::Invalid("màu không hợp lệ".into()));
+            return Err(Error::Invalid(t("invalid color", "màu không hợp lệ").into()));
         }
         let row = sqlx::query(
             "INSERT INTO profiles (name, color, notes, created_at) VALUES (?, ?, ?, ?)
@@ -136,7 +138,11 @@ impl Db {
         .await
         .map_err(|e| match &e {
             sqlx::Error::Database(d) if d.is_unique_violation() => {
-                Error::Invalid(format!("hồ sơ \"{name}\" đã tồn tại"))
+                Error::Invalid(if is_vietnamese() {
+                    format!("hồ sơ \"{name}\" đã tồn tại")
+                } else {
+                    format!("profile \"{name}\" already exists")
+                })
             }
             _ => se(e),
         })?;
@@ -222,6 +228,64 @@ impl Db {
         self.get_instance(id).await
     }
 
+    /// Tạo bản ghi cho bản sao của `source`: cùng game, hồ sơ, preset và nhóm thiết bị.
+    /// Nhóm thiết bị = nhóm của nguồn, hoặc id của nguồn nếu nguồn chưa có nhóm.
+    pub async fn create_clone(
+        &self,
+        source_id: i64,
+        display_name: Option<String>,
+        box_name: impl Fn(i64) -> String,
+    ) -> Result<Instance> {
+        let src = self.get_instance(source_id).await?;
+        let group = src.device_group.unwrap_or(src.id);
+        let display = display_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{} ({})", src.display_name, t("copy", "bản sao")));
+        let mut tx = self.pool.begin().await.map_err(se)?;
+        sqlx::query("UPDATE instances SET device_group = ? WHERE id = ? AND device_group IS NULL")
+            .bind(group)
+            .bind(src.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(se)?;
+        let id = sqlx::query(
+            "INSERT INTO instances (app_id, profile_id, box_name, display_name, preset,
+                                    auto_restart, eco_enabled, device_group, created_at)
+             VALUES (?, ?, 'tmp_' || hex(randomblob(8)), ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(src.app_id)
+        .bind(src.profile_id)
+        .bind(display)
+        .bind(src.preset.as_str())
+        .bind(src.auto_restart as i64)
+        .bind(src.eco_enabled as i64)
+        .bind(group)
+        .bind(now_ts())
+        .execute(&mut *tx)
+        .await
+        .map_err(se)?
+        .last_insert_rowid();
+        sqlx::query("UPDATE instances SET box_name = ? WHERE id = ?")
+            .bind(box_name(id))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(se)?;
+        tx.commit().await.map_err(se)?;
+        self.get_instance(id).await
+    }
+
+    pub async fn set_instance_eco(&self, id: i64, enabled: bool) -> Result<Instance> {
+        sqlx::query("UPDATE instances SET eco_enabled = ? WHERE id = ?")
+            .bind(enabled as i64)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(se)?;
+        self.get_instance(id).await
+    }
+
     pub async fn delete_instance(&self, id: i64) -> Result<()> {
         sqlx::query("DELETE FROM instances WHERE id = ?")
             .bind(id)
@@ -246,7 +310,7 @@ impl Db {
     pub async fn update_app(&self, id: i64, a: NewApp) -> Result<App> {
         let name = a.name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("tên không được để trống".into()));
+            return Err(Error::Invalid(t("name must not be empty", "tên không được để trống").into()));
         }
         let n = sqlx::query(
             "UPDATE apps SET name = ?, exe_path = ?, args = ?, work_dir = ?, category = ? WHERE id = ?",
@@ -280,7 +344,9 @@ impl Db {
     pub async fn update_instance(&self, id: i64, u: InstanceUpdate) -> Result<Instance> {
         let name = u.display_name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("tên instance không được để trống".into()));
+            return Err(Error::Invalid(
+                t("instance name must not be empty", "tên instance không được để trống").into(),
+            ));
         }
         let n = sqlx::query(
             "UPDATE instances SET display_name = ?, profile_id = ?, auto_restart = ? WHERE id = ?",
@@ -392,6 +458,8 @@ fn row_instance(r: SqliteRow) -> Instance {
         preset: BoxPreset::parse(r.get::<&str, _>("preset")),
         auto_restart: r.get::<i64, _>("auto_restart") != 0,
         created_at: r.get("created_at"),
+        device_group: r.get("device_group"),
+        eco_enabled: r.get::<i64, _>("eco_enabled") != 0,
     }
 }
 
@@ -479,6 +547,31 @@ mod tests {
         db.save_settings(&s).await.unwrap();
         assert_eq!(db.get_settings().await.unwrap(), s);
         assert!(db.save_settings(&Settings { launch_delay_ms: 99_999, ..s }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn clones_share_device_group() {
+        let db = Db::open_in_memory().await.unwrap();
+        let app = db.add_app(new_app("ROK")).await.unwrap();
+        let bx = |id| format!("LeoMB_{id}");
+        let a = db
+            .create_instance(
+                NewInstance { app_id: app.id, profile_id: None, display_name: Some("acc 1".into()), preset: None },
+                bx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(a.device_group, None);
+        assert!(a.eco_enabled);
+        let b = db.create_clone(a.id, None, bx).await.unwrap();
+        let c = db.create_clone(b.id, Some("acc 3".into()), bx).await.unwrap();
+        let a = db.get_instance(a.id).await.unwrap();
+        assert_eq!(a.device_group, Some(a.id));
+        assert_eq!(b.device_group, Some(a.id));
+        assert_eq!(c.device_group, Some(a.id));
+        assert_eq!(b.display_name, "acc 1 (copy)");
+        assert_ne!(b.box_name, a.box_name);
+        assert!(!db.set_instance_eco(c.id, false).await.unwrap().eco_enabled);
     }
 
     #[tokio::test]

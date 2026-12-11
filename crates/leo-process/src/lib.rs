@@ -18,6 +18,8 @@ pub struct InstanceMetrics {
     /// % của toàn bộ máy (0–100).
     pub cpu: f32,
     pub mem_mb: f64,
+    /// Đang ở chế độ tiết kiệm (do monitor của app đặt).
+    pub eco: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +29,7 @@ pub struct MetricsSnapshot {
     pub system_cpu: f32,
     pub system_mem_used_mb: f64,
     pub system_mem_total_mb: f64,
+    pub system_mem_available_mb: f64,
     pub launcher_mem_mb: f64,
 }
 
@@ -92,6 +95,7 @@ impl Monitor {
                     pids: alive,
                     cpu: round1(cpu / self.ncpu),
                     mem_mb: round1f(mem as f64 / MIB),
+                    eco: false,
                 }
             })
             .collect();
@@ -101,6 +105,7 @@ impl Monitor {
             system_cpu: round1(self.sys.global_cpu_usage()),
             system_mem_used_mb: round1f(self.sys.used_memory() as f64 / MIB),
             system_mem_total_mb: round1f(self.sys.total_memory() as f64 / MIB),
+            system_mem_available_mb: round1f(self.sys.available_memory() as f64 / MIB),
             launcher_mem_mb: round1f(
                 self.sys.process(self.me).map(|p| p.memory()).unwrap_or(0) as f64 / MIB,
             ),
@@ -142,6 +147,88 @@ pub fn set_low_priority(pids: &[u32], low: bool) -> usize {
     ok
 }
 
+/// Chế độ tiết kiệm cho tiến trình chạy nền: EcoQoS (Windows 11), ưu tiên bộ nhớ thấp
+/// và ưu tiên CPU thấp hơn bình thường. `on = false` trả mọi thứ về mặc định.
+/// Chỉ dùng API chính thức của Windows, không đụng vào bộ nhớ của game.
+#[cfg(windows)]
+pub fn set_eco(pids: &[u32], on: bool) -> usize {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::*;
+    let mut ok = 0;
+    for &pid in pids {
+        // SAFETY: handle được kiểm tra null và luôn được đóng; struct truyền đúng kích thước.
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+            if h.is_null() {
+                continue;
+            }
+            let throttle = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+            };
+            SetProcessInformation(
+                h,
+                ProcessPowerThrottling,
+                &throttle as *const _ as *const c_void,
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            );
+            let mem = MEMORY_PRIORITY_INFORMATION {
+                MemoryPriority: if on { MEMORY_PRIORITY_LOW } else { MEMORY_PRIORITY_NORMAL },
+            };
+            SetProcessInformation(
+                h,
+                ProcessMemoryPriority,
+                &mem as *const _ as *const c_void,
+                std::mem::size_of::<MEMORY_PRIORITY_INFORMATION>() as u32,
+            );
+            let class = if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
+            if SetPriorityClass(h, class) != 0 {
+                ok += 1;
+            }
+            CloseHandle(h);
+        }
+    }
+    ok
+}
+
+/// Đẩy phần RAM không dùng của tiến trình ra file trang (EmptyWorkingSet).
+/// Game có thể khựng một chút khi được dùng lại. Trả về số tiến trình đã xử lý.
+#[cfg(windows)]
+pub fn trim_working_set(pids: &[u32]) -> usize {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+    let mut ok = 0;
+    for &pid in pids {
+        // SAFETY: handle được kiểm tra null và luôn được đóng.
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                continue;
+            }
+            if K32EmptyWorkingSet(h) != 0 {
+                ok += 1;
+            }
+            CloseHandle(h);
+        }
+    }
+    ok
+}
+
+#[cfg(not(windows))]
+pub fn set_eco(_pids: &[u32], _on: bool) -> usize {
+    0
+}
+
+#[cfg(not(windows))]
+pub fn trim_working_set(_pids: &[u32]) -> usize {
+    0
+}
+
 #[cfg(not(windows))]
 pub fn set_low_priority(_pids: &[u32], _low: bool) -> usize {
     0
@@ -162,5 +249,22 @@ mod tests {
         assert!(snap.instances[1].pids.is_empty());
         assert!(snap.system_mem_total_mb > 0.0);
         assert!(snap.launcher_mem_mb > 0.0);
+        assert!(snap.system_mem_available_mb > 0.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn eco_and_trim_on_child_process() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 5 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert_eq!(set_eco(&[pid], true), 1);
+        assert_eq!(trim_working_set(&[pid]), 1);
+        assert_eq!(set_eco(&[pid], false), 1);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(set_eco(&[u32::MAX - 7], true), 0);
     }
 }

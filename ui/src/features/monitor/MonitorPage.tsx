@@ -1,9 +1,11 @@
 import { useMemo } from "react";
-import { Activity } from "lucide-react";
+import { Activity, Leaf } from "lucide-react";
+import { DiskSection } from "./DiskSection";
 import { ipc } from "../../lib/ipc";
 import { useAction, useInstances, useProfiles } from "../../lib/hooks";
 import { useMetrics } from "../../lib/metrics";
 import { Sparkline } from "../../components/Sparkline";
+import { useT } from "../../i18n";
 
 function StatCard({ label, value, sub, data, max, color }: {
   label: string; value: string; sub?: string; data?: number[]; max?: number; color?: string;
@@ -23,6 +25,7 @@ function StatCard({ label, value, sub, data, max, color }: {
 }
 
 export function MonitorPage() {
+  const t = useT();
   const latest = useMetrics((s) => s.latest);
   const history = useMetrics((s) => s.history);
   const system = useMetrics((s) => s.system);
@@ -39,42 +42,48 @@ export function MonitorPage() {
 
   return (
     <div className="h-full overflow-y-auto p-8">
-      <h1 className="mb-6 text-2xl font-bold">Giám sát</h1>
+      <h1 className="mb-6 text-2xl font-bold">{t("monitor.title")}</h1>
       {!latest ? (
-        <p className="text-muted">Đang chờ dữ liệu…</p>
+        <p className="text-muted">{t("monitor.waiting")}</p>
       ) : (
-        <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <StatCard label="CPU hệ thống" value={`${latest.systemCpu.toFixed(1)}%`} data={system.cpu} max={100} />
+        <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-4">
+          <StatCard label={t("monitor.sysCpu")} value={`${latest.systemCpu.toFixed(1)}%`} data={system.cpu} max={100} />
           <StatCard
-            label="RAM hệ thống"
+            label={t("monitor.sysRam")}
             value={`${Math.round(latest.systemMemUsedMb)} MB`}
             sub={`/ ${Math.round(latest.systemMemTotalMb)} MB`}
             data={system.mem}
             max={latest.systemMemTotalMb}
             color="var(--color-accent)"
           />
-          <StatCard label="RAM launcher" value={`${Math.round(latest.launcherMemMb)} MB`} />
+          <StatCard
+            label={t("monitor.freeRam")}
+            value={`${Math.round(latest.systemMemAvailableMb)} MB`}
+            sub={t("monitor.freeRamSub", { pct: ((latest.systemMemAvailableMb / Math.max(1, latest.systemMemTotalMb)) * 100).toFixed(0) })}
+          />
+          <StatCard label={t("monitor.launcherRam")} value={`${Math.round(latest.launcherMemMb)} MB`} />
         </div>
       )}
       <div className="overflow-hidden rounded-xl border border-line bg-surface">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line text-xs text-muted">
             <tr>
-              <th className="px-4 py-2.5 font-medium">Instance</th>
-              <th className="px-3 py-2.5 font-medium">Hồ sơ</th>
-              <th className="px-3 py-2.5 font-medium">Trạng thái</th>
+              <th className="px-4 py-2.5 font-medium">{t("monitor.colInstance")}</th>
+              <th className="px-3 py-2.5 font-medium">{t("monitor.colProfile")}</th>
+              <th className="px-3 py-2.5 font-medium">{t("monitor.colStatus")}</th>
               <th className="px-3 py-2.5 font-medium">PID</th>
               <th className="px-3 py-2.5 text-right font-medium">CPU</th>
               <th className="px-3 py-2.5 text-right font-medium">RAM</th>
-              <th className="px-3 py-2.5 font-medium">Biểu đồ</th>
-              <th className="px-3 py-2.5 font-medium">Ưu tiên thấp</th>
+              <th className="px-3 py-2.5 font-medium">Eco</th>
+              <th className="px-3 py-2.5 font-medium">{t("monitor.colChart")}</th>
+              <th className="px-3 py-2.5 font-medium">{t("monitor.colLowPrio")}</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-12 text-center text-muted">
-                  <Activity size={28} className="mx-auto mb-2 opacity-60" />Chưa có instance nào.
+                <td colSpan={9} className="py-12 text-center text-muted">
+                  <Activity size={28} className="mx-auto mb-2 opacity-60" />{t("monitor.empty")}
                 </td>
               </tr>
             )}
@@ -95,18 +104,25 @@ export function MonitorPage() {
                   <td className="px-3 py-2.5">
                     <span className={`inline-flex items-center gap-1.5 text-xs ${running ? "text-success" : "text-muted"}`}>
                       <span className={`h-2 w-2 rounded-full ${running ? "bg-success" : "bg-muted/50"}`} />
-                      {running ? "Đang chạy" : "Đã dừng"}
+                      {running ? t("common.running") : t("common.stopped")}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 font-mono text-xs">{m?.pids.length ?? 0}</td>
                   <td className="px-3 py-2.5 text-right font-mono text-xs">{running && m ? `${m.cpu.toFixed(1)}%` : "—"}</td>
                   <td className="px-3 py-2.5 text-right font-mono text-xs">{running && m ? `${Math.round(m.memMb)} MB` : "—"}</td>
+                  <td className="px-3 py-2.5">
+                    {running && m?.eco ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] text-success">
+                        <Leaf size={11} />Eco
+                      </span>
+                    ) : <span className="text-muted">—</span>}
+                  </td>
                   <td className="px-3 py-2.5">{running && <Sparkline data={h?.cpu ?? []} max={Math.max(10, ...(h?.cpu ?? []))} />}</td>
                   <td className="px-3 py-2.5">
                     <input
                       type="checkbox"
                       disabled={!running || lowPrio.isPending}
-                      title="Ưu tiên thấp"
+                      title={t("monitor.lowPrio")}
                       onChange={(e) => lowPrio.mutate({ id: inst.id, enabled: e.target.checked })}
                     />
                   </td>
@@ -116,6 +132,7 @@ export function MonitorPage() {
           </tbody>
         </table>
       </div>
+      <DiskSection />
     </div>
   );
 }

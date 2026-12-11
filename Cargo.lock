@@ -1960,15 +1960,14 @@ dependencies = [
 
 [[package]]
 name = "leo-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "leo-multibox"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "leo-core",
  "leo-process",
@@ -1988,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "leo-process"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "sysinfo",
@@ -1997,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "leo-sandbox"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "leo-core",
  "serde",
@@ -2008,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "leo-storage"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "leo-core",
  "serde_json",
@@ -2018,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "leo-window"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "leo-core",
  "serde",

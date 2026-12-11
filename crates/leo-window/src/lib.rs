@@ -189,6 +189,26 @@ mod win {
         }
     }
 
+    /// PID của cửa sổ đang được người dùng chọn (foreground).
+    pub fn foreground_pid() -> Option<u32> {
+        unsafe {
+            let w = GetForegroundWindow();
+            if w.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, &mut pid);
+            (pid != 0).then_some(pid)
+        }
+    }
+
+    pub fn minimize(hwnd: isize) -> bool {
+        if !is_window(hwnd) {
+            return false;
+        }
+        unsafe { ShowWindow(h(hwnd), SW_MINIMIZE) != 0 || IsIconic(h(hwnd)) != 0 }
+    }
+
     pub fn set_title(hwnd: isize, title: &str) -> bool {
         if !is_window(hwnd) {
             return false;

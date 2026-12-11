@@ -5,15 +5,17 @@ import { useAction } from "../lib/hooks";
 import { toast } from "../lib/toast";
 import { Button } from "./Button";
 import { useMetrics } from "../lib/metrics";
+import { useT } from "../i18n";
 
 const winBtn = "inline-flex h-full w-11 items-center justify-center text-muted transition hover:bg-white/10 hover:text-white";
 
 export function TitleBar() {
+  const t = useT();
   const launchAll = useAction(ipc.launchAll, (errs) => {
     errs.forEach((e) => toast.error(e));
-    return errs.length === 0 ? "Đã chạy tất cả instance" : undefined;
+    return errs.length === 0 ? t("titlebar.launchedAll") : undefined;
   });
-  const stopAll = useAction(ipc.stopAll, "Đã dừng tất cả");
+  const stopAll = useAction(ipc.stopAll, t("titlebar.stoppedAll"));
   const win = () => getCurrentWindow();
   const latest = useMetrics((s) => s.latest);
   const live = latest?.instances.filter((i) => i.running) ?? [];
@@ -28,23 +30,23 @@ export function TitleBar() {
       </div>
       <div data-tauri-drag-region className="flex-1" />
       {latest && (
-        <div data-tauri-drag-region className="mr-4 flex items-center gap-3 font-mono text-[11px] text-muted" title="Tổng CPU / RAM của các instance đang chạy">
+        <div data-tauri-drag-region className="mr-4 flex items-center gap-3 font-mono text-[11px] text-muted" title={t("titlebar.totals")}>
           <span>CPU <span className="text-slate-200">{cpu.toFixed(1)}%</span></span>
           <span>RAM <span className="text-slate-200">{Math.round(mem)} MB</span></span>
         </div>
       )}
       <div className="mr-3 flex items-center gap-2">
         <Button size="sm" variant="success" icon={<Play size={13} />} disabled={launchAll.isPending} onClick={() => launchAll.mutate(undefined)}>
-          Chạy tất cả
+          {t("titlebar.launchAll")}
         </Button>
         <Button size="sm" variant="danger" icon={<StopIcon size={12} />} disabled={stopAll.isPending} onClick={() => stopAll.mutate(undefined)}>
-          Dừng tất cả
+          {t("titlebar.stopAll")}
         </Button>
       </div>
       <div className="flex h-full">
-        <button className={winBtn} aria-label="Thu nhỏ" onClick={() => win().minimize()}><Minus size={14} /></button>
-        <button className={winBtn} aria-label="Phóng to" onClick={() => win().toggleMaximize()}><Square size={11} /></button>
-        <button className={`${winBtn} hover:!bg-danger`} aria-label="Đóng" onClick={() => win().close()}><X size={15} /></button>
+        <button className={winBtn} aria-label={t("titlebar.minimize")} onClick={() => win().minimize()}><Minus size={14} /></button>
+        <button className={winBtn} aria-label={t("titlebar.maximize")} onClick={() => win().toggleMaximize()}><Square size={11} /></button>
+        <button className={`${winBtn} hover:!bg-danger`} aria-label={t("common.close")} onClick={() => win().close()}><X size={15} /></button>
       </div>
     </header>
   );

@@ -4,8 +4,8 @@
 use crate::{commands, lock, AppState};
 use leo_process::Monitor;
 use serde::Serialize;
-use std::collections::HashMap;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Hỏi Sandboxie danh sách PID mỗi N lượt (mỗi lượt gọi Start.exe một lần cho mỗi instance).
@@ -18,13 +18,24 @@ struct Exited {
     restarted: bool,
 }
 
+/// Trạng thái chế độ tiết kiệm của một instance.
+struct EcoState {
+    bg_since: Instant,
+    applied: bool,
+    last_trim: Option<Instant>,
+}
+
+/// Đẩy RAM lại tối đa mỗi 30 giây cho một instance đang tiết kiệm.
+const TRIM_EVERY: Duration = Duration::from_secs(30);
+
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut mon = Monitor::new();
         let mut membership: HashMap<i64, Vec<u32>> = HashMap::new();
+        let mut eco: HashMap<i64, EcoState> = HashMap::new();
         let mut tick: u64 = 0;
         loop {
-            if let Err(e) = step(&app, &mut mon, &mut membership, tick).await {
+            if let Err(e) = step(&app, &mut mon, &mut membership, &mut eco, tick).await {
                 tracing::warn!(%e, "monitor step failed");
             }
             tick += 1;
@@ -46,6 +57,7 @@ async fn step(
     app: &AppHandle,
     mon: &mut Monitor,
     membership: &mut HashMap<i64, Vec<u32>>,
+    eco: &mut HashMap<i64, EcoState>,
     tick: u64,
 ) -> leo_core::Result<()> {
     let st = app.state::<AppState>();
@@ -79,7 +91,8 @@ async fn step(
         .iter()
         .map(|i| (i.id, membership.get(&i.id).cloned().unwrap_or_default()))
         .collect();
-    let snap = mon.sample(&groups);
+    let mut snap = mon.sample(&groups);
+    apply_eco(&st, &instances, &mut snap, eco);
 
     // Cập nhật bảng PID và phát hiện instance vừa thoát.
     let mut exited = Vec::new();
@@ -109,4 +122,68 @@ async fn step(
         let _ = app.emit("instance-exited", Exited { instance_id: id, restarted });
     }
     Ok(())
+}
+
+/// Bật/tắt chế độ tiết kiệm theo cửa sổ đang được chọn.
+fn apply_eco(
+    st: &AppState,
+    instances: &[leo_core::Instance],
+    snap: &mut leo_process::MetricsSnapshot,
+    eco: &mut HashMap<i64, EcoState>,
+) {
+    let settings = st.settings.read().map(|s| s.clone()).unwrap_or_default();
+    let low_prio = lock(&st.low_priority).clone();
+    let fg_pid = leo_window::foreground_pid();
+    let ram_low = snap.system_mem_total_mb > 0.0
+        && snap.system_mem_available_mb / snap.system_mem_total_mb * 100.0
+            < settings.eco_low_ram_percent as f64;
+    let now = Instant::now();
+    let mut seen = HashSet::new();
+
+    for m in snap.instances.iter_mut() {
+        seen.insert(m.instance_id);
+        let allowed = settings.eco_enabled
+            && instances.iter().any(|i| i.id == m.instance_id && i.eco_enabled);
+        let foreground = fg_pid.is_some_and(|p| m.pids.contains(&p));
+        if !m.running || !allowed || foreground {
+            if let Some(s) = eco.remove(&m.instance_id) {
+                if s.applied && m.running {
+                    leo_process::set_eco(&m.pids, false);
+                    if low_prio.contains(&m.instance_id) {
+                        leo_process::set_low_priority(&m.pids, true);
+                    }
+                }
+            }
+            continue;
+        }
+        let s = eco.entry(m.instance_id).or_insert(EcoState {
+            bg_since: now,
+            applied: false,
+            last_trim: None,
+        });
+        if now.duration_since(s.bg_since) < Duration::from_secs(settings.eco_idle_secs) {
+            continue;
+        }
+        // Áp lại mỗi lượt cũng rẻ và bao luôn PID mới sinh ra trong box.
+        leo_process::set_eco(&m.pids, true);
+        if !s.applied {
+            s.applied = true;
+            tracing::info!(id = m.instance_id, "eco on");
+            if settings.eco_minimize {
+                let pids: HashSet<u32> = m.pids.iter().copied().collect();
+                for w in leo_window::windows_for_pids(&pids) {
+                    if !w.minimized {
+                        leo_window::minimize(w.hwnd);
+                    }
+                }
+            }
+        }
+        let trim_allowed = !settings.eco_trim_only_when_low_ram || ram_low;
+        if trim_allowed && s.last_trim.is_none_or(|t| now.duration_since(t) >= TRIM_EVERY) {
+            leo_process::trim_working_set(&m.pids);
+            s.last_trim = Some(now);
+        }
+        m.eco = true;
+    }
+    eco.retain(|id, _| seen.contains(id));
 }

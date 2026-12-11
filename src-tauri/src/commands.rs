@@ -47,7 +47,13 @@ pub async fn install_sandboxie(state: State<'_, AppState>) -> CmdResult<SandboxS
     let e = engine(&state);
     blocking(move || {
         let (m, path) = installer::load_bundle(&dir)?.ok_or_else(|| {
-            Error::Sandbox("bản build này không kèm installer Sandboxie-Plus".into())
+            Error::Sandbox(
+                t(
+                    "this build does not include the Sandboxie-Plus installer",
+                    "bản build này không kèm installer Sandboxie-Plus",
+                )
+                .into(),
+            )
         })?;
         installer::install(&m, &path)?;
         e.refresh();
@@ -162,6 +168,93 @@ pub async fn create_instance(
         return Err(err);
     }
     Ok(inst)
+}
+
+/// Nhân bản instance: chép toàn bộ box (mã thiết bị, phiên đăng nhập, cài đặt) sang box mới.
+/// Dùng để chạy nhiều nhân vật của cùng một tài khoản trên "cùng một thiết bị".
+#[tauri::command]
+pub async fn clone_instance(
+    state: State<'_, AppState>,
+    id: i64,
+    display_name: Option<String>,
+) -> CmdResult<Instance> {
+    let src = state.db.get_instance(id).await?;
+    let e = engine(&state);
+    let src_box = src.box_name.clone();
+    let running = blocking(move || Ok(!e.list_pids(&src_box)?.is_empty())).await?;
+    if running {
+        return Err(Error::Invalid(
+            t("Stop the instance before cloning", "Hãy dừng instance trước khi nhân bản").into(),
+        ));
+    }
+    let inst = state.db.create_clone(id, display_name, box_name_for).await?;
+    let e = engine(&state);
+    let (src_box, dst_box, preset) = (src.box_name.clone(), inst.box_name.clone(), inst.preset);
+    let res = blocking(move || {
+        e.create_box(&dst_box, preset)?;
+        let from = e.box_root(&src_box)?;
+        let to = e.box_root(&dst_box)?;
+        let bytes = leo_sandbox::boxfs::clone_dir(&from, &to)?;
+        tracing::info!(%src_box, %dst_box, bytes, "cloned box");
+        Ok(())
+    })
+    .await;
+    if let Err(err) = res {
+        let e = engine(&state);
+        let b = inst.box_name.clone();
+        let _ = blocking(move || e.delete_box(&b)).await;
+        state.db.delete_instance(inst.id).await?;
+        return Err(err);
+    }
+    Ok(inst)
+}
+
+#[tauri::command]
+pub async fn set_instance_eco(
+    state: State<'_, AppState>,
+    id: i64,
+    enabled: bool,
+) -> CmdResult<Instance> {
+    state.db.set_instance_eco(id, enabled).await
+}
+
+#[tauri::command]
+pub async fn instance_disk_usage(state: State<'_, AppState>) -> CmdResult<Vec<DiskUsage>> {
+    let list = state.db.list_instances().await?;
+    let e = engine(&state);
+    blocking(move || {
+        if !e.installed() {
+            return Ok(Vec::new());
+        }
+        Ok(list
+            .into_iter()
+            .map(|i| {
+                let (bytes, junk_bytes) = e
+                    .box_root(&i.box_name)
+                    .map(|r| leo_sandbox::boxfs::usage(&r))
+                    .unwrap_or((0, 0));
+                DiskUsage { instance_id: i.id, bytes, junk_bytes }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Xoá cache shader, file tạm và log trong box. Chỉ khi instance đã dừng.
+#[tauri::command]
+pub async fn clean_instance(state: State<'_, AppState>, id: i64) -> CmdResult<u64> {
+    let inst = state.db.get_instance(id).await?;
+    let e = engine(&state);
+    blocking(move || {
+        if !e.list_pids(&inst.box_name)?.is_empty() {
+            return Err(Error::Invalid(
+                t("Stop the instance before cleaning", "Hãy dừng instance trước khi dọn").into(),
+            ));
+        }
+        let root = e.box_root(&inst.box_name)?;
+        Ok(leo_sandbox::boxfs::clean(&root))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -362,7 +455,9 @@ pub async fn arrange_windows(
 pub async fn focus_instance(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     let w = main_windows(&state)
         .remove(&id)
-        .ok_or_else(|| Error::NotFound("instance chưa có cửa sổ nào".into()))?;
+        .ok_or_else(|| {
+            Error::NotFound(t("the instance has no window yet", "instance chưa có cửa sổ nào").into())
+        })?;
     leo_window::focus(w.hwnd);
     Ok(())
 }
@@ -430,7 +525,13 @@ pub async fn update_settings(
     input.sandboxie_dir = input.sandboxie_dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     if let Some(dir) = &input.sandboxie_dir {
         if !std::path::Path::new(dir).join("Start.exe").is_file() {
-            return Err(Error::Invalid("thư mục không chứa Start.exe của Sandboxie-Plus".into()));
+            return Err(Error::Invalid(
+                t(
+                    "the folder does not contain Sandboxie-Plus Start.exe",
+                    "thư mục không chứa Start.exe của Sandboxie-Plus",
+                )
+                .into(),
+            ));
         }
     }
     state.db.save_settings(&input).await?;
@@ -453,8 +554,16 @@ pub async fn update_settings(
         })
         .await?;
     }
+    let lang_changed =
+        state.settings.read().map(|s| s.language != input.language).unwrap_or(true);
+    leo_core::set_language(&input.language);
     if let Ok(mut s) = state.settings.write() {
         *s = input.clone();
+    }
+    if lang_changed {
+        if let Err(e) = crate::tray::relabel(&app) {
+            tracing::warn!(%e, "tray relabel");
+        }
     }
     Ok(input)
 }
@@ -463,4 +572,16 @@ pub async fn update_settings(
 pub async fn open_log_dir(state: State<'_, AppState>) -> CmdResult<()> {
     std::process::Command::new("explorer").arg(&state.log_dir).spawn()?;
     Ok(())
+}
+
+/// Quét app/game đã cài trên máy (chỉ đọc).
+#[tauri::command]
+pub async fn scan_apps() -> CmdResult<Vec<crate::scan::FoundApp>> {
+    blocking(crate::scan::scan).await
+}
+
+/// Đọc file .exe/.lnk/.url được kéo thả vào cửa sổ.
+#[tauri::command]
+pub async fn resolve_app_path(path: String) -> CmdResult<crate::scan::FoundApp> {
+    blocking(move || crate::scan::resolve(&path)).await
 }
