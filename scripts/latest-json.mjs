@@ -11,7 +11,8 @@ const out = {
   platforms: {
     "windows-x86_64": {
       signature: readFileSync(`${exe}.sig`, "utf8").trim(),
-      url: `https://github.com/Leo23k/leo-multibox-launcher/releases/download/v${v}/${asset}`,
+      // Bản sao trên GitHub Pages (nhanh hơn nhiều so với máy chủ file của Releases).
+      url: "https://leo23k.github.io/leo-multibox-launcher/download/LeoMultiBox-setup.exe",
     },
   },
 };
