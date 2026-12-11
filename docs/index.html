@@ -36,7 +36,7 @@
   <h1>Leo <span>MultiBox</span> Launcher</h1>
   <p class="lead" data-i="lead"></p>
   <div class="cta">
-    <a class="btn" id="dl" href="https://github.com/Leo23k/leo-multibox-launcher/releases/latest">
+    <a class="btn" id="dl" href="download/LeoMultiBox-setup.exe">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
       <span data-i="download"></span>
     </a>
@@ -97,12 +97,12 @@ function render() {
 }
 document.querySelectorAll(".lang button").forEach(b => b.onclick = () => { lang = b.dataset.l; localStorage.setItem("leo.lang", lang); render(); });
 render();
-fetch("https://api.github.com/repos/Leo23k/leo-multibox-launcher/releases/latest")
+fetch("download/version.json").then(r => r.ok ? r.json() : null).then(j => { if (j) { rel = { v: j.version, mb: (j.size / 1048576).toFixed(1) }; render(); } }).catch(() => {});
+if (false) fetch("https://api.github.com/repos/Leo23k/leo-multibox-launcher/releases/latest")
   .then(r => r.ok ? r.json() : null)
   .then(j => {
     const a = j && j.assets.find(a => /setup\.exe$/i.test(a.name));
     if (!a) return;
-    document.getElementById("dl").href = a.browser_download_url;
     rel = { v: j.tag_name.replace(/^v/, ""), mb: (a.size / 1048576).toFixed(1) };
     render();
   }).catch(() => {});
