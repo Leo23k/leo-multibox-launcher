@@ -74,6 +74,15 @@ async fn refresh_icon(state: &AppState, app: &App) {
     }
 }
 
+/// Lấy bù icon cho game chưa có (ví dụ game thêm bằng bản cũ bị lỗi đường dẫn có dấu cách).
+pub(crate) async fn backfill_icons(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(apps) = state.db.list_apps().await else { return };
+    for a in apps.into_iter().filter(|a| a.icon_path.is_none()) {
+        refresh_icon(&state, &a).await;
+    }
+}
+
 #[tauri::command]
 pub async fn add_app(state: State<'_, AppState>, input: NewApp) -> CmdResult<App> {
     validate_exe_path(&input.exe_path)?;

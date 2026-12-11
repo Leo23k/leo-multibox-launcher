@@ -67,14 +67,14 @@ pub fn install(m: &BundleManifest, path: &Path) -> Result<()> {
     }
     tracing::info!(version = %m.version, "installing Sandboxie-Plus");
     // Installer Inno Setup cần quyền admin: dùng Start-Process -Verb RunAs để Windows hỏi UAC.
-    // Đường dẫn được truyền như một tham số riêng, không ghép vào chuỗi lệnh.
-    let script = "& { param($p) \
+    // Đường dẫn đi qua biến môi trường (an toàn với dấu cách, không ghép vào lệnh).
+    let script = "& { $p = $env:LEO_PATH; \
         try { $x = Start-Process -FilePath $p -Verb RunAs -Wait -PassThru \
               -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-'; \
               exit $x.ExitCode } \
         catch { [Console]::Error.WriteLine('UAC_CANCELLED'); exit 1223 } }";
     let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).arg(path);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).env("LEO_PATH", path);
     let out = output_with_timeout(cmd, INSTALL_TIMEOUT)
         .map_err(|e| Error::Sandbox(format!("cài Sandboxie-Plus: {e}")))?;
     match out.status.code() {

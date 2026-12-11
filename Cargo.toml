@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/leo-core", "crates/leo-sandbox", "crates/leo-storage", "crates/leo-process", "crates/leo-window", "src-tauri"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 

@@ -352,15 +352,15 @@ fn file_version(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
     }
-    // Đường dẫn được truyền như một tham số riêng, không ghép vào chuỗi lệnh.
+    // Đường dẫn đi qua biến môi trường (an toàn với dấu cách, không ghép vào lệnh).
     let mut cmd = Command::new("powershell");
     cmd.args([
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "& { param($p) (Get-Item -LiteralPath $p).VersionInfo.ProductVersion }",
+        "(Get-Item -LiteralPath $env:LEO_PATH).VersionInfo.ProductVersion",
     ])
-    .arg(path);
+    .env("LEO_PATH", path);
     let out = output_with_timeout(cmd, Duration::from_secs(10)).ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!v.is_empty()).then_some(v)
@@ -468,6 +468,8 @@ mod tests {
     fn real_sandboxie_roundtrip() {
         let e = SandboxiePlusEngine::new(None);
         assert!(e.status().installed, "Sandboxie-Plus chưa được cài");
+        // Thư mục cài nằm trong "Program Files" (có dấu cách).
+        assert!(e.status().version.is_some(), "không đọc được phiên bản");
         let name = "LeoMB_test";
         e.create_box(name, BoxPreset::App).unwrap();
         let q = e.run_tool("SbieIni.exe", &["query", name, "BorderColor"]).unwrap();

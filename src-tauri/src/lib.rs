@@ -85,6 +85,7 @@ pub fn run() {
                 }
             }
             monitor::start(app.handle().clone());
+            tauri::async_runtime::spawn(commands::backfill_icons(app.handle().clone()));
             tracing::info!("Leo MultiBox started");
             Ok(())
         })
