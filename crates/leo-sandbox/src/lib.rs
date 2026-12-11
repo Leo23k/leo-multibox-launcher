@@ -45,6 +45,35 @@ pub trait SandboxEngine: Send + Sync {
     fn list_pids(&self, name: &str) -> Result<Vec<u32>>;
 }
 
+fn read_ini_text(p: &Path) -> Option<String> {
+    let b = std::fs::read(p).ok()?;
+    if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+        let u: Vec<u16> = b[2..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        Some(String::from_utf16_lossy(&u))
+    } else {
+        Some(String::from_utf8_lossy(&b).into_owned())
+    }
+}
+
+/// Các cặp khoá=giá trị của `[section]` (không phân biệt hoa thường).
+pub fn parse_ini_section(text: &str, section: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') && l.ends_with(']') {
+            inside = l[1..l.len() - 1].eq_ignore_ascii_case(section);
+            continue;
+        }
+        if inside {
+            if let Some((k, v)) = l.split_once('=') {
+                out.push((k.trim().to_string(), v.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
 pub fn box_name_for(id: i64) -> String {
     format!("{BOX_PREFIX}{id}")
 }
@@ -190,6 +219,31 @@ impl SandboxiePlusEngine {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// Đọc các khoá của một section trong Sandboxie.ini (UTF-16).
+    /// `None` = không đọc được file (khi đó coi như box có tồn tại).
+    fn ini_section_keys(&self, section: &str) -> Option<Vec<(String, String)>> {
+        let mut paths = Vec::new();
+        if let Ok(w) = std::env::var("SystemRoot") {
+            paths.push(PathBuf::from(w).join("Sandboxie.ini"));
+        }
+        if let Some(d) = self.dir() {
+            paths.push(d.join("Sandboxie.ini"));
+        }
+        let text = paths.iter().find_map(|p| read_ini_text(p))?;
+        Some(parse_ini_section(&text, section))
+    }
+
+    /// Box có trong Sandboxie.ini và đang bật. Gọi Start.exe với box không hợp lệ sẽ bật
+    /// hộp thoại lỗi "Invalid box name parameter", nên luôn kiểm tra trước.
+    fn box_usable(&self, name: &str) -> bool {
+        match self.ini_section_keys(name) {
+            None => true,
+            Some(keys) => keys
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("Enabled") && v.trim().to_ascii_lowercase().starts_with('y')),
+        }
+    }
+
     fn ini_set(&self, section: &str, key: &str, value: Option<&str>) -> Result<()> {
         let mut args = vec!["set", section, key];
         if let Some(v) = value {
@@ -257,9 +311,20 @@ impl SandboxEngine for SandboxiePlusEngine {
 
     fn delete_box(&self, name: &str) -> Result<()> {
         validate_box_name(name)?;
-        let _ = self.terminate_box(name);
-        let _ = self.run_tool("Start.exe", &[format!("/box:{name}"), "delete_sandbox_silent".into()]);
-        for k in ALL_KEYS {
+        if self.box_usable(name) {
+            let _ = self.terminate_box(name);
+            let _ = self.run_tool("Start.exe", &[format!("/box:{name}"), "delete_sandbox_silent".into()]);
+        }
+        // Xoá mọi khoá của section (kể cả khoá Sandboxie tự thêm) để section biến mất hẳn.
+        let mut keys: Vec<String> = ALL_KEYS.iter().map(|k| k.to_string()).collect();
+        if let Some(found) = self.ini_section_keys(name) {
+            for (k, _) in found {
+                if !keys.iter().any(|x| x.eq_ignore_ascii_case(&k)) {
+                    keys.push(k);
+                }
+            }
+        }
+        for k in &keys {
             let _ = self.ini_set(name, k, None);
         }
         self.run_tool("Start.exe", &["/reload"])?;
@@ -291,12 +356,18 @@ impl SandboxEngine for SandboxiePlusEngine {
 
     fn terminate_box(&self, name: &str) -> Result<()> {
         validate_box_name(name)?;
+        if !self.box_usable(name) {
+            return Ok(());
+        }
         self.run_tool("Start.exe", &[format!("/box:{name}"), "/terminate".into()])
             .map(|_| ())
     }
 
     fn list_pids(&self, name: &str) -> Result<Vec<u32>> {
         validate_box_name(name)?;
+        if !self.box_usable(name) {
+            return Ok(Vec::new());
+        }
         let out = self.run_tool("Start.exe", &[format!("/box:{name}"), "/listpids".into()])?;
         Ok(parse_listpids(&out))
     }
@@ -440,6 +511,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_ini_section() {
+        let ini = "[GlobalSettings]\r\nEnabled=y\r\n\r\n[LeoMB_1]\r\nEnabled=y\r\nRecoverFolder=%Desktop%\r\n[leomb_2]\r\nTemplate=x\r\n";
+        let a = parse_ini_section(ini, "LeoMB_1");
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[1], ("RecoverFolder".into(), "%Desktop%".into()));
+        assert_eq!(parse_ini_section(ini, "LeoMB_2"), vec![("Template".into(), "x".into())]);
+        assert!(parse_ini_section(ini, "LeoMB_9").is_empty());
+    }
+
+    #[test]
     fn box_names() {
         assert_eq!(box_name_for(7), "LeoMB_7");
         assert!(validate_box_name("LeoMB_7").is_ok());
@@ -527,5 +608,8 @@ mod tests {
         std::thread::sleep(Duration::from_secs(1));
         e.delete_box(clone).unwrap();
         e.delete_box(name).unwrap();
+        assert_eq!(e.ini_section_keys(name), Some(vec![]), "section còn sót");
+        assert!(e.list_pids(name).unwrap().is_empty());
+        e.terminate_box(name).unwrap();
     }
 }

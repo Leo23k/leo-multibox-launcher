@@ -217,4 +217,9 @@ export const vi: Dict = {
   "drop.overlay": "Thả file .exe hoặc lối tắt để thêm",
   "drop.unsupported": "Chỉ thêm được file .exe, .lnk và .url",
   "drop.allExist": "Đã có trong thư viện",
+  "update.available": "Đã có Leo MultiBox {version}",
+  "update.install": "Cập nhật ngay",
+  "update.later": "Bỏ qua bản này",
+  "update.downloading": "Đang tải… {percent}%",
+  "update.failed": "Cập nhật thất bại: {error}",
 };

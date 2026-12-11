@@ -117,6 +117,8 @@ pub async fn remove_app(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
         .into_iter()
         .map(|i| i.box_name)
         .collect();
+    // Xoá bản ghi trước (instance xoá theo cascade) để monitor ngừng hỏi các box này.
+    state.db.delete_app(id).await?;
     let e = engine(&state);
     blocking(move || {
         for b in boxes {
@@ -126,8 +128,7 @@ pub async fn remove_app(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
         }
         Ok(())
     })
-    .await?;
-    state.db.delete_app(id).await
+    .await
 }
 
 // ---------- profiles ----------
@@ -270,10 +271,11 @@ pub async fn update_instance(
 pub async fn remove_instance(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     let inst = state.db.get_instance(id).await?;
     lock(&state.user_stopped).insert(id);
-    let e = engine(&state);
-    blocking(move || e.delete_box(&inst.box_name)).await?;
+    // Xoá bản ghi trước để monitor không còn hỏi Start.exe về box đang bị xoá.
+    state.db.delete_instance(id).await?;
     lock(&state.low_priority).remove(&id);
-    state.db.delete_instance(id).await
+    let e = engine(&state);
+    blocking(move || e.delete_box(&inst.box_name)).await
 }
 
 pub(crate) async fn launch_impl(state: &AppState, inst: Instance) -> CmdResult<()> {

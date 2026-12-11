@@ -37,6 +37,9 @@ jobs:
 
       - name: Build installer
         run: npm run tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
 
       - name: Collect installer
         id: collect
@@ -77,5 +80,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          node scripts/latest-json.mjs "$(Get-ChildItem target/release/bundle/nsis/*_x64-setup.exe | Select-Object -First 1 -ExpandProperty FullName)" "${{ steps.collect.outputs.name }}"
           $file = if (Test-Path "signed/${{ steps.collect.outputs.name }}") { "signed/${{ steps.collect.outputs.name }}" } else { "out/${{ steps.collect.outputs.name }}" }
-          gh release create "${{ github.ref_name }}" $file --title "Leo MultiBox Launcher ${{ steps.collect.outputs.version }}" --generate-notes
+          gh release create "${{ github.ref_name }}" $file latest.json --title "Leo MultiBox Launcher ${{ steps.collect.outputs.version }}" --generate-notes

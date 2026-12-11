@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { useNav } from "./lib/nav";
 import { tr } from "./i18n";
 import { useLangSync } from "./lib/hooks";
@@ -38,6 +39,7 @@ export function App() {
   return (
     <div className="flex h-full flex-col bg-bg">
       <TitleBar />
+      <UpdateBanner />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="min-w-0 flex-1">

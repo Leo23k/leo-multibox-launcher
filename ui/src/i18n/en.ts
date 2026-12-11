@@ -215,4 +215,9 @@ export const en = {
   "drop.overlay": "Drop .exe or shortcut to add",
   "drop.unsupported": "Only .exe, .lnk and .url files can be added",
   "drop.allExist": "Already in the library",
+  "update.available": "Leo MultiBox {version} is available",
+  "update.install": "Update now",
+  "update.later": "Skip this version",
+  "update.downloading": "Downloading… {percent}%",
+  "update.failed": "Update failed: {error}",
 } as const;
