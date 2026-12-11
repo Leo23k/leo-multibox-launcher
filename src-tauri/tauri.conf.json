@@ -46,6 +46,11 @@
         "installMode": "perMachine",
         "installerHooks": "windows/hooks.nsh"
       }
-    }
+    },
+    "publisher": "Leo",
+    "copyright": "Copyright © 2026 Leo. Licensed under GPL-3.0.",
+    "shortDescription": "Leo MultiBox Launcher",
+    "longDescription": "Run many game/app instances side by side, each in its own Sandboxie-Plus sandbox.",
+    "homepage": "https://leo23k.github.io/leo-multibox-launcher/"
   }
 }

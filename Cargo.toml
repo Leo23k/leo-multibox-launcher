@@ -5,7 +5,7 @@ members = ["crates/leo-core", "crates/leo-sandbox", "crates/leo-storage", "crate
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 leo-core = { path = "crates/leo-core" }

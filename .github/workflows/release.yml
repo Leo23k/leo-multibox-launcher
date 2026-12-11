@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch official Sandboxie-Plus installer
+        shell: pwsh
+        run: ./scripts/fetch-sandboxie.ps1
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build installer
+        run: npm run tauri build
+
+      - name: Collect installer
+        id: collect
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force out | Out-Null
+          $name = "LeoMultiBox-$v-x64-setup.exe"
+          Copy-Item "target/release/bundle/nsis/*_x64-setup.exe" "out/$name"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Upload unsigned installer
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: out/*.exe
+          if-no-files-found: error
+
+      # Ký số qua SignPath Foundation (miễn phí cho dự án mã nguồn mở).
+      # Chỉ chạy khi đã thêm secret SIGNPATH_API_TOKEN và các biến SIGNPATH_* trong Settings của repo.
+      - name: Sign with SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = if (Test-Path "signed/${{ steps.collect.outputs.name }}") { "signed/${{ steps.collect.outputs.name }}" } else { "out/${{ steps.collect.outputs.name }}" }
+          gh release create "${{ github.ref_name }}" $file --title "Leo MultiBox Launcher ${{ steps.collect.outputs.version }}" --generate-notes
