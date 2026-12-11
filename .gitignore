@@ -5,3 +5,4 @@
 /src-tauri/gen
 # Installer Sandboxie-Plus: tải bằng scripts/fetch-sandboxie.ps1
 /src-tauri/resources/sandboxie/*.exe
+/ui/dist
