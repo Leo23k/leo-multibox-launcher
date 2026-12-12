@@ -15,6 +15,7 @@ function Add-Item($name, $exe, $arguments, $wd, $source) {
   if ($exe -notmatch '(?i)\.exe$' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { return }
   if ([IO.Path]::GetFileNameWithoutExtension($exe) -match $junk) { return }
   if ($exe -match '(?i)\\Windows\\') { return }
+  if ($exe -match '(?i)\\(update|updates|temp|tmp|patch)\\[^\\]+$') { return }
   $k = $exe.ToLowerInvariant()
   if ($seen.ContainsKey($k)) { return }
   $seen[$k] = 1

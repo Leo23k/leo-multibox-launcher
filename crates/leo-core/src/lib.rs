@@ -267,6 +267,23 @@ pub fn now_ts() -> i64 {
 }
 
 /// Đường dẫn chương trình phải là file .exe đang tồn tại.
+/// Nhiều launcher tải bản mới vào thư mục con `update`/`temp` rồi tự thay thế.
+/// Nếu người dùng chọn nhầm file tạm đó mà file cùng tên có ở thư mục cha, dùng file ở thư mục cha.
+pub fn normalize_exe_path(path: &str) -> String {
+    let p = std::path::Path::new(path.trim());
+    let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return path.to_string() };
+    let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(dir_name.as_str(), "update" | "updates" | "temp" | "tmp" | "patch" | "download") {
+        if let Some(parent) = dir.parent() {
+            let real = parent.join(name);
+            if real.is_file() {
+                return real.to_string_lossy().into_owned();
+            }
+        }
+    }
+    path.to_string()
+}
+
 pub fn validate_exe_path(path: &str) -> Result<()> {
     let p = std::path::Path::new(path);
     let is_exe = p
@@ -342,6 +359,19 @@ mod tests {
         set_language("en");
         assert!(Settings::default().validate().is_ok());
         assert!(Settings { language: "fr".into(), ..Settings::default() }.validate().is_err());
+    }
+
+    #[test]
+    fn normalizes_updater_copy() {
+        let root = std::env::temp_dir().join(format!("leo-norm-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("update")).unwrap();
+        std::fs::write(root.join("launcher.exe"), b"x").unwrap();
+        std::fs::write(root.join("update").join("launcher.exe"), b"x").unwrap();
+        let tmp = root.join("update").join("launcher.exe");
+        assert_eq!(normalize_exe_path(tmp.to_str().unwrap()), root.join("launcher.exe").to_string_lossy());
+        let real = root.join("launcher.exe");
+        assert_eq!(normalize_exe_path(real.to_str().unwrap()), real.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

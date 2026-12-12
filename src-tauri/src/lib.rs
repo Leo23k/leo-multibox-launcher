@@ -62,7 +62,28 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(&log_dir)?;
             let guard = init_logging(&log_dir);
-            let db = tauri::async_runtime::block_on(Db::open(&data_dir.join("leo.db")))?;
+            let db_path = data_dir.join("leo.db");
+            backup_db_once_per_version(&db_path, &app.package_info().version.to_string());
+            let db = match tauri::async_runtime::block_on(Db::open(&db_path)) {
+                Ok(db) => db,
+                Err(e) => {
+                    tracing::error!(%e, "open database");
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog()
+                        .message(format!(
+                            "{}\n\n{e}\n\n{}",
+                            leo_core::t(
+                                "Leo MultiBox could not open its data file.",
+                                "Leo MultiBox không mở được file dữ liệu."
+                            ),
+                            data_dir.display()
+                        ))
+                        .kind(MessageDialogKind::Error)
+                        .title("Leo MultiBox")
+                        .blocking_show();
+                    return Err(e.into());
+                }
+            };
             let settings = tauri::async_runtime::block_on(db.get_settings())?;
             leo_core::set_language(&settings.language);
             let engine: Arc<dyn SandboxEngine> = Arc::new(SandboxiePlusEngine::new(
@@ -122,6 +143,7 @@ pub fn run() {
             commands::instance_disk_usage,
             commands::clean_instance,
             commands::scan_apps,
+            commands::update_base_game,
             commands::resolve_app_path,
             commands::remove_instance,
             commands::launch_instance,
@@ -142,4 +164,21 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Leo MultiBox");
+}
+
+/// Sao lưu file dữ liệu một lần cho mỗi phiên bản app (trước khi chạy migration).
+fn backup_db_once_per_version(db: &std::path::Path, version: &str) {
+    if !db.is_file() {
+        return;
+    }
+    let bak = db.with_file_name(format!("leo.db.v{version}.bak"));
+    if bak.exists() {
+        return;
+    }
+    // Đóng gói cả WAL: dùng VACUUM INTO qua file tạm sẽ phức tạp; chép db + wal là đủ để khôi phục.
+    let _ = std::fs::copy(db, &bak);
+    let wal = db.with_file_name("leo.db-wal");
+    if wal.is_file() {
+        let _ = std::fs::copy(&wal, bak.with_file_name(format!("leo.db.v{version}.bak-wal")));
+    }
 }

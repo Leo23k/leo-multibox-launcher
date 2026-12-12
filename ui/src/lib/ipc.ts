@@ -20,6 +20,7 @@ export const ipc = {
   createInstance: (input: NewInstance) => invoke<Instance>("create_instance", { input }),
   removeInstance: (id: number) => invoke<void>("remove_instance", { id }),
   launchInstance: (id: number) => invoke<void>("launch_instance", { id }),
+  updateBaseGame: (id: number) => invoke<void>("update_base_game", { id }),
   stopInstance: (id: number) => invoke<void>("stop_instance", { id }),
   launchAll: () => invoke<string[]>("launch_all"),
   stopAll: () => invoke<void>("stop_all"),

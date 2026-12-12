@@ -138,6 +138,7 @@ export function LibraryPage() {
               onStop={onStop}
               onAddInstance={() => setAddInst(true)}
               onEdit={() => setEditGame(true)}
+              onUpdateBase={() => ipc.updateBaseGame(app.id).then(() => toast.info(t("hero.updateBaseStarted"))).catch((e) => toast.error(String(e)))}
               onRemoveGame={() => {
                 if (window.confirm(t("library.confirmRemoveGame", { name: app.name }))) removeApp.mutate(app.id);
               }}

@@ -43,7 +43,9 @@ impl Db {
     }
 
     async fn init(pool: SqlitePool) -> Result<Self> {
-        sqlx::migrate!("./migrations")
+        let migrator = sqlx::migrate!("./migrations");
+        repair_migration_log(&pool, &migrator).await;
+        migrator
             .run(&pool)
             .await
             .map_err(|e| Error::Storage(e.to_string()))?;
@@ -425,6 +427,58 @@ impl Db {
     }
 }
 
+/// Sửa trạng thái lệch: cột của migration 2 đã có nhưng `_sqlx_migrations` không ghi nhận
+/// (gặp trên máy người dùng) — nếu không, migration chạy lại và lỗi "duplicate column".
+async fn repair_migration_log(pool: &SqlitePool, migrator: &sqlx::migrate::Migrator) {
+    let has_log: bool = sqlx::query_scalar(
+        "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false);
+    if !has_log {
+        return;
+    }
+    let has_col: bool = sqlx::query_scalar(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('instances') WHERE name='device_group'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false);
+    let logged: bool =
+        sqlx::query_scalar("SELECT COUNT(*) > 0 FROM _sqlx_migrations WHERE version = 2")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(true);
+    if !has_col || logged {
+        return;
+    }
+    // Có thể chỉ chạy được một nửa: bổ sung cột còn thiếu trước khi ghi nhận.
+    let has_eco: bool = sqlx::query_scalar(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('instances') WHERE name='eco_enabled'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(true);
+    if !has_eco {
+        let _ = sqlx::query("ALTER TABLE instances ADD COLUMN eco_enabled INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await;
+    }
+    if let Some(m) = migrator.iter().find(|m| m.version == 2) {
+        let r = sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time)
+             VALUES (?, ?, CURRENT_TIMESTAMP, 1, ?, 0)",
+        )
+        .bind(m.version)
+        .bind(m.description.as_ref())
+        .bind(m.checksum.as_ref())
+        .execute(pool)
+        .await;
+        tracing::warn!(ok = r.is_ok(), "repaired missing migration 2 record");
+    }
+}
+
 fn row_app(r: SqliteRow) -> App {
     App {
         id: r.get("id"),
@@ -572,6 +626,70 @@ mod tests {
         assert_eq!(b.display_name, "acc 1 (copy)");
         assert_ne!(b.box_name, a.box_name);
         assert!(!db.set_instance_eco(c.id, false).await.unwrap().eco_enabled);
+    }
+
+    /// Nâng cấp từ cơ sở dữ liệu của bản 0.1.x (chỉ có migration 1) giữ nguyên dữ liệu.
+    #[tokio::test]
+    async fn upgrades_from_v01_schema() {
+        let path = std::env::temp_dir().join(format!("leo-upg-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+            let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = std::borrow::Cow::Owned(m.migrations.iter().filter(|x| x.version == 1).cloned().collect());
+            m.run(&pool).await.unwrap();
+            sqlx::query("INSERT INTO apps (name, exe_path, category, created_at) VALUES ('ROK', 'C:\\x.exe', 'game', 0)")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO instances (app_id, box_name, display_name, preset, auto_restart, created_at) VALUES (1, 'LeoMB_1', 'a', 'game', 0, 0)")
+                .execute(&pool).await.unwrap();
+            pool.close().await;
+        }
+        let db = Db::open(&path).await.unwrap();
+        assert_eq!(db.list_apps().await.unwrap().len(), 1);
+        let i = &db.list_instances().await.unwrap()[0];
+        assert!(i.eco_enabled && i.device_group.is_none());
+        drop(db);
+        // Mở lại lần nữa vẫn ổn.
+        drop(Db::open(&path).await.unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Cột đã thêm một nửa (device_group có, eco_enabled chưa) và chưa ghi nhận.
+    #[tokio::test]
+    async fn repairs_half_applied_migration() {
+        let path = std::env::temp_dir().join(format!("leo-half-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+            let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = std::borrow::Cow::Owned(m.migrations.iter().filter(|x| x.version == 1).cloned().collect());
+            m.run(&pool).await.unwrap();
+            sqlx::query("ALTER TABLE instances ADD COLUMN device_group INTEGER").execute(&pool).await.unwrap();
+            pool.close().await;
+        }
+        let db = Db::open(&path).await.expect("must self-repair");
+        assert!(db.list_instances().await.unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn repairs_unrecorded_migration() {
+        let path = std::env::temp_dir().join(format!("leo-repair-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        drop(Db::open(&path).await.unwrap());
+        {
+            let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&path);
+            let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 2").execute(&pool).await.unwrap();
+            pool.close().await;
+        }
+        let db = Db::open(&path).await.expect("must self-repair");
+        assert!(db.list_instances().await.unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

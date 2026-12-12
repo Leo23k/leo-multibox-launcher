@@ -222,4 +222,9 @@ export const vi: Dict = {
   "update.later": "Bỏ qua bản này",
   "update.downloading": "Đang tải… {percent}%",
   "update.failed": "Cập nhật thất bại: {error}",
+  "hero.updateBase": "Cập nhật game gốc",
+  "hero.updateBaseHint": "Chạy game ngoài sandbox để cập nhật bản gốc; instance mới sẽ có sẵn bản mới",
+  "hero.updateBaseStarted": "Đã mở game ngoài sandbox — chờ cập nhật xong rồi tắt game",
+  "sync.done": "Đã đưa bản cập nhật game ({size}) về game gốc — instance mới không phải tải lại",
+  "sync.failed": "{count} file cập nhật không chép được về game gốc (không có quyền ghi, ví dụ Program Files). Hãy dùng “Cập nhật game gốc”.",
 };

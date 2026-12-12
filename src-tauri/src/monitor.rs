@@ -110,6 +110,9 @@ async fn step(
     }
     let _ = app.emit("metrics", &snap);
 
+    for &id in &exited {
+        sync_base_after_exit(app, &st, &instances, id).await;
+    }
     for id in exited {
         let _ = st.db.record_run_stop(id).await;
         let by_user = lock(&st.user_stopped).remove(&id);
@@ -186,4 +189,60 @@ fn apply_eco(
         m.eco = true;
     }
     eco.retain(|id, _| seen.contains(id));
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseSynced {
+    app_id: i64,
+    files: u64,
+    bytes: u64,
+    failed: u64,
+}
+
+/// Instance vừa tắt: nếu nó đã cập nhật game bên trong box, đưa bản cập nhật về game gốc
+/// để instance mới không phải tải lại. Chỉ làm khi không còn instance nào của game đó đang chạy.
+async fn sync_base_after_exit(
+    app: &AppHandle,
+    st: &AppState,
+    instances: &[leo_core::Instance],
+    id: i64,
+) {
+    let Some(inst) = instances.iter().find(|i| i.id == id) else { return };
+    let others_running = {
+        let running = lock(&st.running);
+        instances
+            .iter()
+            .filter(|i| i.app_id == inst.app_id && i.id != id)
+            .any(|i| running.get(&i.id).is_some_and(|p| !p.is_empty()))
+    };
+    if others_running {
+        return;
+    }
+    let Ok(game) = st.db.get_app(inst.app_id).await else { return };
+    let host_dir = game
+        .work_dir
+        .clone()
+        .map(std::path::PathBuf::from)
+        .filter(|d| d.is_dir())
+        .or_else(|| std::path::Path::new(&game.exe_path).parent().map(|p| p.to_path_buf()));
+    let Some(host_dir) = host_dir else { return };
+    let e = st.engine.clone();
+    let box_name = inst.box_name.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        // Chờ tiến trình trong box nhả file hẳn.
+        std::thread::sleep(Duration::from_secs(2));
+        let root = e.box_root(&box_name).ok()?;
+        Some(leo_sandbox::boxfs::sync_up(&root, &host_dir))
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(r) = res.filter(|r| r.files > 0 || r.failed > 0) {
+        tracing::info!(id, files = r.files, bytes = r.bytes, failed = r.failed, "synced game update to base");
+        let _ = app.emit(
+            "base-synced",
+            BaseSynced { app_id: inst.app_id, files: r.files, bytes: r.bytes, failed: r.failed },
+        );
+    }
 }

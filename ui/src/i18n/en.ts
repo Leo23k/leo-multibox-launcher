@@ -220,4 +220,9 @@ export const en = {
   "update.later": "Skip this version",
   "update.downloading": "Downloading… {percent}%",
   "update.failed": "Update failed: {error}",
+  "hero.updateBase": "Update base game",
+  "hero.updateBaseHint": "Run the game outside the sandbox so it updates the original copy; new instances then start up to date",
+  "hero.updateBaseStarted": "Game started outside the sandbox — let it finish updating, then close it",
+  "sync.done": "Game update ({size}) moved to the base game — new instances won't download it again",
+  "sync.failed": "{count} updated files could not be copied to the base game (no write access, e.g. Program Files). Use “Update base game”.",
 } as const;

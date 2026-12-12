@@ -143,6 +143,72 @@ pub fn clean(root: &Path) -> u64 {
     freed
 }
 
+/// Thư mục tương ứng của `host_dir` bên trong box (`<box>\drive\D\Games\X`).
+pub fn box_path_of(root: &Path, host_dir: &Path) -> Option<PathBuf> {
+    let s = host_dir.to_string_lossy();
+    let mut chars = s.chars();
+    let (letter, colon) = (chars.next()?, chars.next()?);
+    if !letter.is_ascii_alphabetic() || colon != ':' {
+        return None;
+    }
+    let rest = s[2..].trim_start_matches(['\\', '/']);
+    Some(root.join("drive").join(letter.to_ascii_uppercase().to_string()).join(rest))
+}
+
+/// Thư mục con giữ dữ liệu riêng của từng instance (đăng nhập, mã thiết bị, cache): không đồng bộ.
+const PRIVATE_DIRS: &[&str] = &["save", "saves", "cache", "cef_temp", "log", "logs", "crash", "crashes"];
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SyncResult {
+    pub files: u64,
+    pub bytes: u64,
+    pub failed: u64,
+}
+
+/// Đưa file game mà box đã cập nhật về bản gốc trên máy, rồi xoá bản trong box.
+/// Bỏ qua dữ liệu riêng (save, cache, log). File nào chép lỗi (ví dụ thiếu quyền) thì giữ trong box.
+pub fn sync_up(root: &Path, host_dir: &Path) -> SyncResult {
+    let mut r = SyncResult::default();
+    let Some(src) = box_path_of(root, host_dir) else { return r };
+    if !src.is_dir() || !host_dir.is_dir() {
+        return r;
+    }
+    sync_rec(&src, host_dir, &mut r);
+    r
+}
+
+fn sync_rec(src: &Path, dst: &Path, r: &mut SyncResult) {
+    let Ok(rd) = fs::read_dir(src) else { return };
+    for e in rd.flatten() {
+        let Ok(ty) = e.file_type() else { continue };
+        let name = e.file_name();
+        let lname = name.to_string_lossy().to_ascii_lowercase();
+        let to = dst.join(&name);
+        if ty.is_dir() {
+            if PRIVATE_DIRS.contains(&lname.as_str()) {
+                continue;
+            }
+            if fs::create_dir_all(&to).is_ok() {
+                sync_rec(&e.path(), &to, r);
+            } else {
+                r.failed += 1;
+            }
+        } else if ty.is_file() {
+            if is_junk_file(&lname) {
+                continue;
+            }
+            match fs::copy(e.path(), &to) {
+                Ok(n) => {
+                    r.files += 1;
+                    r.bytes += n;
+                    let _ = fs::remove_file(e.path());
+                }
+                Err(_) => r.failed += 1,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +226,32 @@ mod tests {
         let s = p.to_string_lossy().to_string();
         assert!(s.ends_with(r"\Sandbox\khanh\LeoMB_3"), "{s}");
         assert!(!s.contains('%') && !s.starts_with(r"\??"), "{s}");
+    }
+
+    #[test]
+    fn sync_up_moves_updates_but_keeps_private_data() {
+        let base = tmp("sync");
+        let host = base.join("host").join("Game");
+        let root = base.join("box");
+        fs::create_dir_all(host.join("data")).unwrap();
+        fs::write(host.join("data").join("a.bin"), b"old").unwrap();
+        let bx = box_path_of(&root, &host).unwrap();
+        assert!(bx.starts_with(root.join("drive")));
+        fs::create_dir_all(bx.join("data")).unwrap();
+        fs::create_dir_all(bx.join("save")).unwrap();
+        fs::write(bx.join("data").join("a.bin"), b"new!").unwrap();
+        fs::write(bx.join("data").join("b.bin"), b"added").unwrap();
+        fs::write(bx.join("save").join("LoginData"), b"secret").unwrap();
+        fs::write(bx.join("log.txt"), b"log").unwrap();
+
+        let r = sync_up(&root, &host);
+        assert_eq!((r.files, r.bytes, r.failed), (2, 9, 0));
+        assert_eq!(fs::read(host.join("data").join("a.bin")).unwrap(), b"new!");
+        assert!(host.join("data").join("b.bin").is_file());
+        assert!(!host.join("save").exists(), "dữ liệu riêng không được chép ra");
+        assert!(bx.join("save").join("LoginData").is_file(), "dữ liệu riêng phải ở lại box");
+        assert!(!bx.join("data").join("a.bin").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -90,7 +90,8 @@ pub(crate) async fn backfill_icons(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn add_app(state: State<'_, AppState>, input: NewApp) -> CmdResult<App> {
+pub async fn add_app(state: State<'_, AppState>, mut input: NewApp) -> CmdResult<App> {
+    input.exe_path = normalize_exe_path(&input.exe_path);
     validate_exe_path(&input.exe_path)?;
     let app = state.db.add_app(input).await?;
     refresh_icon(&state, &app).await;
@@ -98,7 +99,8 @@ pub async fn add_app(state: State<'_, AppState>, input: NewApp) -> CmdResult<App
 }
 
 #[tauri::command]
-pub async fn update_app(state: State<'_, AppState>, id: i64, input: NewApp) -> CmdResult<App> {
+pub async fn update_app(state: State<'_, AppState>, id: i64, mut input: NewApp) -> CmdResult<App> {
+    input.exe_path = normalize_exe_path(&input.exe_path);
     validate_exe_path(&input.exe_path)?;
     let old = state.db.get_app(id).await?;
     let app = state.db.update_app(id, input).await?;
@@ -586,4 +588,49 @@ pub async fn scan_apps() -> CmdResult<Vec<crate::scan::FoundApp>> {
 #[tauri::command]
 pub async fn resolve_app_path(path: String) -> CmdResult<crate::scan::FoundApp> {
     blocking(move || crate::scan::resolve(&path)).await
+}
+
+/// Chạy game trực tiếp trên máy (ngoài sandbox) để launcher cập nhật bản gốc.
+/// Box mới đọc bản gốc này, nên cập nhật một lần là mọi instance mới không phải tải lại.
+/// Game trong Program Files cần quyền admin để tự cập nhật nên được chạy kèm yêu cầu UAC.
+#[tauri::command]
+pub async fn update_base_game(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    let app = state.db.get_app(id).await?;
+    validate_exe_path(&app.exe_path)?;
+    let exe = app.exe_path.clone();
+    let dir = app
+        .work_dir
+        .clone()
+        .filter(|d| std::path::Path::new(d).is_dir())
+        .or_else(|| std::path::Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let protected = {
+        let l = exe.to_ascii_lowercase();
+        ["programfiles", "programfiles(x86)", "programw6432"].iter().any(|v| {
+            std::env::var(v).is_ok_and(|p| !p.is_empty() && l.starts_with(&p.to_ascii_lowercase()))
+        })
+    };
+    blocking(move || {
+        let mut cmd = std::process::Command::new("powershell");
+        let verb = if protected { "-Verb RunAs " } else { "" };
+        let script = format!(
+            "& {{ Start-Process -FilePath $env:LEO_PATH -WorkingDirectory $env:LEO_DIR {verb}}}"
+        );
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .env("LEO_PATH", &exe)
+            .env("LEO_DIR", &dir);
+        let out = leo_sandbox::output_with_timeout(cmd, std::time::Duration::from_secs(120))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("canceled") || err.contains("cancelled") || err.contains("1223") {
+                return Err(Error::Invalid(
+                    t("you cancelled the administrator prompt", "bạn đã huỷ yêu cầu quyền admin").into(),
+                ));
+            }
+            return Err(Error::Invalid(err.trim().to_string()));
+        }
+        tracing::info!(%exe, protected, "started base game update outside sandbox");
+        Ok(())
+    })
+    .await
 }

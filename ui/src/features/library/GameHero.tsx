@@ -1,4 +1,4 @@
-import { Play, Square, Plus, Trash2, Pencil } from "lucide-react";
+import { Play, Square, Plus, Trash2, Pencil, RefreshCw } from "lucide-react";
 import type { App } from "../../lib/types";
 import { coverGradient, initials } from "../../lib/cover";
 import { Button } from "../../components/Button";
@@ -14,7 +14,7 @@ function Chip({ label, value, tone = "text-white" }: { label: string; value: num
 }
 
 export function GameHero({
-  app, total, running, busy, onPlay, onStop, onAddInstance, onRemoveGame, onEdit,
+  app, total, running, busy, onPlay, onStop, onAddInstance, onRemoveGame, onEdit, onUpdateBase,
 }: {
   app: App;
   total: number;
@@ -25,6 +25,7 @@ export function GameHero({
   onAddInstance: () => void;
   onRemoveGame: () => void;
   onEdit: () => void;
+  onUpdateBase: () => void;
 }) {
   const t = useT();
   return (
@@ -54,6 +55,7 @@ export function GameHero({
           <Chip label={t("hero.instanceUnit")} value={total} />
           <Chip label={t("hero.runningUnit")} value={running} tone={running > 0 ? "text-success" : "text-white"} />
           <div className="flex-1" />
+          <Button variant="ghost" size="sm" icon={<RefreshCw size={13} />} disabled={running > 0} onClick={onUpdateBase} title={t("hero.updateBaseHint")}>{t("hero.updateBase")}</Button>
           <Button variant="ghost" size="sm" icon={<Pencil size={13} />} onClick={onEdit}>{t("hero.editGame")}</Button>
           <Button variant="ghost" size="sm" icon={<Trash2 size={13} />} onClick={onRemoveGame}>{t("hero.removeGame")}</Button>
         </div>

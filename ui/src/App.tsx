@@ -10,6 +10,7 @@ import { tr } from "./i18n";
 import { useLangSync } from "./lib/hooks";
 import { startMetrics } from "./lib/metrics";
 import { toast } from "./lib/toast";
+import { fmtBytes } from "./lib/format";
 import type { Instance } from "./lib/types";
 import { LibraryPage } from "./features/library/LibraryPage";
 import { ProfilesPage } from "./features/profiles/ProfilesPage";
@@ -33,7 +34,12 @@ export function App() {
       else toast.info(tr("app.exited", { name }));
       qc.invalidateQueries({ queryKey: ["statuses"] });
     }).then((u) => { if (dead) u(); else un = u; });
-    return () => { dead = true; un?.(); };
+    let un2: (() => void) | undefined;
+    listen<{ appId: number; files: number; bytes: number; failed: number }>("base-synced", (e) => {
+      if (e.payload.files > 0) toast.success(tr("sync.done", { size: fmtBytes(e.payload.bytes) }));
+      if (e.payload.failed > 0) toast.error(tr("sync.failed", { count: e.payload.failed }));
+    }).then((u) => { if (dead) u(); else un2 = u; });
+    return () => { dead = true; un?.(); un2?.(); };
   }, [qc]);
 
   return (
