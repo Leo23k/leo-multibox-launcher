@@ -8,6 +8,7 @@ import { InstallSandboxieButton } from "../../components/InstallSandboxieButton"
 import { Button } from "../../components/Button";
 import { inputCls } from "../../components/Modal";
 import type { Settings } from "../../lib/types";
+import { getVersion } from "@tauri-apps/api/app";
 import { useLang, useT, isLang } from "../../i18n";
 
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
@@ -155,6 +156,8 @@ function Flag({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 
 export function SettingsPage() {
   const t = useT();
+  const [appVersion, setAppVersion] = useState("");
+  useEffect(() => { getVersion().then(setAppVersion).catch(() => {}); }, []);
   const { data, isLoading, error } = useSandbox();
   const { data: bundled } = useBundledSandboxie();
   return (
@@ -184,7 +187,7 @@ export function SettingsPage() {
         </section>
         <section className="rounded-xl border border-line bg-surface p-5">
           <h2 className="mb-2 font-semibold">{t("settings.about")}</h2>
-          <Row label={t("settings.version")}>0.1.0</Row>
+          <Row label={t("settings.version")}>{appVersion || "—"}</Row>
         </section>
       </div>
     </div>

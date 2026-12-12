@@ -104,10 +104,13 @@ pub fn run() {
             });
 
             tray::create(app.handle())?;
-            if std::env::args().any(|a| a == "--minimized") {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
-                }
+            // Tạo cửa sổ SAU khi AppState đã sẵn sàng: nếu tạo sớm (theo config), giao diện
+            // có thể gọi lệnh trước khi state được manage và nhận lỗi, hiện thư viện trống.
+            let minimized = std::env::args().any(|a| a == "--minimized");
+            if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
+                let mut cfg = cfg.clone();
+                cfg.visible = !minimized;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
             }
             monitor::start(app.handle().clone());
             tauri::async_runtime::spawn(commands::backfill_icons(app.handle().clone()));

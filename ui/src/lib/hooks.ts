@@ -9,7 +9,7 @@ export const useBundledSandboxie = () =>
   useQuery({ queryKey: ["bundledSandboxie"], queryFn: ipc.bundledSandboxie });
 export const useApps = () => useQuery({ queryKey: ["apps"], queryFn: ipc.listApps });
 export const useScanApps = (enabled = true) =>
-  useQuery({ queryKey: ["scanApps"], queryFn: ipc.scanApps, staleTime: Infinity, gcTime: Infinity, enabled, refetchOnWindowFocus: false });
+  useQuery({ queryKey: ["scanApps"], queryFn: ipc.scanApps, staleTime: Infinity, gcTime: Infinity, enabled, refetchOnWindowFocus: false, retry: false });
 export const useProfiles = () => useQuery({ queryKey: ["profiles"], queryFn: ipc.listProfiles });
 export const useInstances = () => useQuery({ queryKey: ["instances"], queryFn: ipc.listInstances });
 export const useSettings = () => useQuery({ queryKey: ["settings"], queryFn: ipc.getSettings });
